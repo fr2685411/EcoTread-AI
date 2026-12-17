@@ -30,8 +30,13 @@ import com.example.data.network.LiveRoadConditionRepository
 import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.HudAccentTheme
 import com.example.data.prefs.ThemeMode
+import com.example.data.sensor.DriveNotificationState
+import com.example.data.sensor.DriveServiceBridge
+import com.example.data.sensor.DriveServiceCommand
+import com.example.data.sensor.DriveServiceController
 import com.example.data.sensor.LiveTelemetryCollector
 import com.example.data.sensor.LiveTelemetryState
+import com.example.data.sensor.NoOpDriveServiceController
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -104,13 +109,15 @@ class EcoTreadViewModel(
     initialVehicleId: String = "tata_nexon_petrol",
     initialThemeMode: ThemeMode = ThemeMode.DARK,
     initialAccentTheme: HudAccentTheme = HudAccentTheme.EMERALD_HUD,
-    private val roadConditionRepository: LiveRoadConditionRepository = LiveRoadConditionRepository()
+    private val roadConditionRepository: LiveRoadConditionRepository = LiveRoadConditionRepository(),
+    private val driveServiceController: DriveServiceController = NoOpDriveServiceController
 ) : ViewModel() {
 
     private val cloudRetryTrigger = MutableStateFlow(0)
     private var currentThemeMode: ThemeMode = initialThemeMode
     private var currentAccentTheme: HudAccentTheme = initialAccentTheme
     private var hasAppliedRemoteProfile = false
+    private var lastHasLocationPermission = false
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val tripsState: StateFlow<CloudFeedState<List<TripRecord>>> =
@@ -310,6 +317,48 @@ class EcoTreadViewModel(
         if (!isGuestMode) {
             observeAndBootstrapCloudProfile()
             migratePendingGuestTrips()
+        }
+        observeDriveForegroundSync()
+        observeDriveServiceCommands()
+    }
+
+    private fun observeDriveForegroundSync() {
+        viewModelScope.launch {
+            combine(liveTelemetry, _vehicleProfile, cumulativeWearState) { telemetry, profile, wear ->
+                if (!telemetry.isRecording) {
+                    DriveNotificationState(isActive = false)
+                } else {
+                    DriveNotificationState(
+                        isActive = true,
+                        isPaused = telemetry.isPaused,
+                        isWalkAndStopMode = telemetry.isWalkAndStopMode,
+                        vehicleLabel = profile.vehicleClass,
+                        speedKmh = telemetry.speedKmh,
+                        distanceKm = telemetry.distanceKm,
+                        elapsedSeconds = telemetry.elapsedSeconds,
+                        capturedEventsCount = telemetry.capturedEvents.size,
+                        estimatedBrakeWearPercent = wear.currentBrakeWearPercent,
+                        estimatedTireWearPercent = wear.currentTireWearPercent
+                    )
+                }
+            }.collect { notificationState ->
+                if (notificationState.isActive) {
+                    driveServiceController.syncState(notificationState)
+                } else {
+                    driveServiceController.stop()
+                }
+            }
+        }
+    }
+
+    private fun observeDriveServiceCommands() {
+        viewModelScope.launch {
+            DriveServiceBridge.commands.collect { command ->
+                when (command) {
+                    DriveServiceCommand.PauseResume -> pauseOrResumeLiveRecording(lastHasLocationPermission)
+                    DriveServiceCommand.StopAndAnalyze -> stopAndAnalyzeLiveTrip()
+                }
+            }
         }
     }
 
@@ -560,10 +609,23 @@ class EcoTreadViewModel(
     }
 
     fun startLiveRecording(hasLocationPermission: Boolean, walkAndStopMode: Boolean = false) {
+        lastHasLocationPermission = hasLocationPermission
         telemetryCollector.startRecording(hasLocationPermission, walkAndStopMode)
     }
 
+    fun pauseOrResumeLiveRecording(hasLocationPermission: Boolean = lastHasLocationPermission) {
+        lastHasLocationPermission = hasLocationPermission
+        val current = telemetryCollector.state.value
+        if (!current.isRecording) return
+        if (current.isPaused) {
+            telemetryCollector.resumeRecording(hasLocationPermission)
+        } else {
+            telemetryCollector.pauseRecording()
+        }
+    }
+
     fun stopAndAnalyzeLiveTrip() {
+        driveServiceController.stop()
         val wearSnapshot = cumulativeWearState.value
         val calibratedProfile = _vehicleProfile.value.copy(
             previousCumulativeBrakeWearPercent = wearSnapshot.currentBrakeWearPercent,
@@ -812,6 +874,7 @@ class EcoTreadViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        driveServiceController.stop()
         telemetryCollector.stopListeners()
     }
 }

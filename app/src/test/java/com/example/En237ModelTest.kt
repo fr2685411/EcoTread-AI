@@ -352,5 +352,36 @@ class En237ModelTest {
         assertTrue(mapReply.text.contains("OpenStreetMap"))
         assertTrue(mapReply.actions.contains(com.example.data.model.AssistantActionId.OPEN_LIVE_MAP))
     }
+
+    @Test
+    fun `drive notification formatter formats live paused and walk states cleanly`() {
+        val live = com.example.data.sensor.DriveNotificationState(
+            isActive = true,
+            isPaused = false,
+            isWalkAndStopMode = false,
+            vehicleLabel = "Tata Nexon EV",
+            speedKmh = 48.0,
+            distanceKm = 3.25,
+            elapsedSeconds = 125L,
+            capturedEventsCount = 4,
+            estimatedBrakeWearPercent = 28.4
+        )
+        assertEquals("EcoTread Live · Tata Nexon EV", com.example.data.sensor.DriveNotificationFormatter.formatTitle(live))
+        assertEquals(
+            "48 km/h · 3.25 km · 02:05 · 4 evt · Pad 28.4%",
+            com.example.data.sensor.DriveNotificationFormatter.formatBody(live)
+        )
+
+        val paused = live.copy(isPaused = true)
+        assertEquals("EcoTread Paused · Tata Nexon EV", com.example.data.sensor.DriveNotificationFormatter.formatTitle(paused))
+
+        val walk = live.copy(isWalkAndStopMode = true)
+        assertEquals("Walk & Stop Test · Tata Nexon EV", com.example.data.sensor.DriveNotificationFormatter.formatTitle(walk))
+
+        com.example.data.sensor.NoOpDriveServiceController.syncState(live)
+        assertTrue(com.example.data.sensor.DriveServiceBridge.statusFlow.value.isActive)
+        com.example.data.sensor.NoOpDriveServiceController.stop()
+        assertTrue(!com.example.data.sensor.DriveServiceBridge.statusFlow.value.isActive)
+    }
 }
 

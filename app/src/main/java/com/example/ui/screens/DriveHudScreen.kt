@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
@@ -133,6 +135,7 @@ fun DriveHudScreen(
     onOpenVehicleConfig: () -> Unit,
     onStartLiveTrip: (Boolean) -> Unit,
     onStartWalkAndStopTest: () -> Unit = {},
+    onPauseOrResumeTrip: (Boolean) -> Unit = {},
     onStopAndAnalyzeTrip: () -> Unit,
     onRunJaipurDemo: () -> Unit,
     onRetryAnalysis: () -> Unit,
@@ -160,10 +163,24 @@ fun DriveHudScreen(
         onStartLiveTrip(granted)
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        onStartWalkAndStopTest()
+    }
+
     fun hasLocationPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         return fine || coarse
+    }
+
+    fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     val isAnalyzing = analysisState is AnalysisUiState.Analyzing
@@ -261,10 +278,18 @@ fun DriveHudScreen(
                                                 )
                                         )
                                         Text(
-                                            text = if (liveTelemetry.isRecording) "LIVE RECORDING" else "TELEMETRY READY",
+                                            text = when {
+                                                liveTelemetry.isRecording && liveTelemetry.isPaused -> "DRIVE PAUSED"
+                                                liveTelemetry.isRecording -> "LIVE RECORDING"
+                                                else -> "TELEMETRY READY"
+                                            },
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (liveTelemetry.isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                            color = when {
+                                                liveTelemetry.isRecording && liveTelemetry.isPaused -> MaterialTheme.colorScheme.tertiary
+                                                liveTelemetry.isRecording -> MaterialTheme.colorScheme.error
+                                                else -> MaterialTheme.colorScheme.primary
+                                            }
                                         )
                                     }
                                     Row(verticalAlignment = Alignment.Bottom) {
@@ -344,59 +369,108 @@ fun DriveHudScreen(
 
                         if (selectedDriveMode == DriveModeTab.LIVE_DRIVE) {
                             Text(
-                                text = if (liveTelemetry.isRecording) {
-                                    "Recording 3-axis braking, cornering & pothole jolts. Tap Stop & Analyze when done."
-                                } else {
-                                    "Record real driving telemetry with GPS & phone sensors, or test indoors using Walk & Stop."
+                                text = when {
+                                    liveTelemetry.isRecording && liveTelemetry.isPaused ->
+                                        "Trip paused — sensor buffer preserved in foreground notification. Resume anytime or Stop & Analyze."
+                                    liveTelemetry.isRecording ->
+                                        "Recording in background-safe Foreground Service. You can lock the screen or switch to Maps."
+                                    else ->
+                                        "Record real driving telemetry with GPS & phone sensors, or test indoors using Walk & Stop."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            Button(
-                                onClick = {
-                                    if (liveTelemetry.isRecording) {
-                                        onStopAndAnalyzeTrip()
-                                    } else if (hasLocationPermission()) {
-                                        onStartLiveTrip(true)
-                                    } else {
-                                        locationPermissionLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                                Manifest.permission.ACCESS_COARSE_LOCATION
-                                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (liveTelemetry.isRecording) {
+                                    FilledTonalButton(
+                                        onClick = { onPauseOrResumeTrip(hasLocationPermission()) },
+                                        enabled = !isAnalyzing,
+                                        modifier = Modifier
+                                            .weight(0.42f)
+                                            .height(52.dp)
+                                            .testTag("pause_resume_trip_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (liveTelemetry.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (liveTelemetry.isPaused) "Resume" else "Pause",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                },
-                                enabled = !isAnalyzing,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (liveTelemetry.isRecording) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("live_trip_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (liveTelemetry.isRecording) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                    contentDescription = null
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(
-                                        if (liveTelemetry.isRecording) R.string.stop_analyze_trip else R.string.start_live_trip
+                                }
+
+                                Button(
+                                    onClick = {
+                                        if (liveTelemetry.isRecording) {
+                                            onStopAndAnalyzeTrip()
+                                        } else if (hasLocationPermission() && hasNotificationPermission()) {
+                                            onStartLiveTrip(true)
+                                        } else {
+                                            val perms = buildList {
+                                                if (!hasLocationPermission()) {
+                                                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                                }
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
+                                                    add(Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                            }.toTypedArray()
+                                            if (perms.isNotEmpty()) {
+                                                locationPermissionLauncher.launch(perms)
+                                            } else {
+                                                onStartLiveTrip(hasLocationPermission())
+                                            }
+                                        }
+                                    },
+                                    enabled = !isAnalyzing,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (liveTelemetry.isRecording) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
                                     ),
-                                    style = MaterialTheme.typography.titleMedium
-                                )
+                                    modifier = Modifier
+                                        .weight(if (liveTelemetry.isRecording) 0.58f else 1f)
+                                        .height(52.dp)
+                                        .testTag("live_trip_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (liveTelemetry.isRecording) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(
+                                            if (liveTelemetry.isRecording) R.string.stop_analyze_trip else R.string.start_live_trip
+                                        ),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
 
                             if (!liveTelemetry.isRecording) {
                                 FilledTonalButton(
-                                    onClick = onStartWalkAndStopTest,
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            onStartWalkAndStopTest()
+                                        }
+                                    },
                                     enabled = !isAnalyzing,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     modifier = Modifier

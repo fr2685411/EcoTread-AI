@@ -39,11 +39,13 @@ data class TelemetrySamplePoint(
 
 data class LiveTelemetryState(
     val isRecording: Boolean = false,
+    val isPaused: Boolean = false,
     val isWalkAndStopMode: Boolean = false,
     val lateralXMs2: Double = 0.0,
     val longitudinalYMs2: Double = 0.0,
     val verticalZMs2: Double = 0.0,
     val speedKmh: Double = 0.0,
+    val bearingDeg: Float = 0f,
     val currentLat: Double = 26.9124,
     val currentLng: Double = 75.7873,
     val hasGpsFix: Boolean = false,
@@ -74,6 +76,7 @@ class LiveTelemetryCollector(context: Context) {
     private var gravityInitialized = false
 
     private var recordingStartMs = 0L
+    private var accumulatedElapsedMs = 0L
     private var lastEventCaptureMs = 0L
     private var lastWaveSampleMs = 0L
     private var lastNoiseCountMs = 0L
@@ -83,6 +86,7 @@ class LiveTelemetryCollector(context: Context) {
 
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
+            if (_state.value.isPaused) return
             val rawX: Double
             val rawY: Double
             val rawZ: Double
@@ -112,7 +116,11 @@ class LiveTelemetryCollector(context: Context) {
             val y = round2(rawY)
             val z = round2(rawZ)
             val nowMs = System.currentTimeMillis()
-            val elapsedSec = if (recordingStartMs > 0L) (nowMs - recordingStartMs) / 1000L else 0L
+            val elapsedSec = if (recordingStartMs > 0L) {
+                (accumulatedElapsedMs + (nowMs - recordingStartMs)) / 1000L
+            } else {
+                accumulatedElapsedMs / 1000L
+            }
 
             val appendWavePoint = nowMs - lastWaveSampleMs >= 120L
             if (appendWavePoint) {
@@ -241,7 +249,7 @@ class LiveTelemetryCollector(context: Context) {
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val loc = result.lastLocation ?: return
-            if (_state.value.isWalkAndStopMode) return
+            if (_state.value.isWalkAndStopMode || _state.value.isPaused) return
             val speedKmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
             val addedKm = lastLocation?.let { prev ->
                 val meters = prev.distanceTo(loc).toDouble()
@@ -264,6 +272,7 @@ class LiveTelemetryCollector(context: Context) {
                 }
                 current.copy(
                     speedKmh = round1(speedKmh),
+                    bearingDeg = if (loc.hasBearing()) loc.bearing else current.bearingDeg,
                     currentLat = loc.latitude,
                     currentLng = loc.longitude,
                     hasGpsFix = true,
@@ -317,6 +326,7 @@ class LiveTelemetryCollector(context: Context) {
         usingRawAccelerometer = (linearSensor == null && fallbackSensor != null)
         gravityInitialized = false
         recordingStartMs = System.currentTimeMillis()
+        accumulatedElapsedMs = 0L
         lastEventCaptureMs = 0L
         lastWaveSampleMs = 0L
         lastNoiseCountMs = 0L
@@ -324,15 +334,12 @@ class LiveTelemetryCollector(context: Context) {
         lastLocation = null
         eventCounter = 0
 
-        val sensorDesc = when {
-            walkAndStopMode && activeAccelSensor != null -> "Walk & Stop Venue Test (3-Axis + Urban Speed Sim)"
-            walkAndStopMode -> "Walk & Stop Venue Test (Simulated)"
-            linearSensor != null && hasLocationPermission -> "Linear Accel + GPS Active"
-            linearSensor != null -> "Linear Accel Active (No GPS)"
-            fallbackSensor != null && hasLocationPermission -> "Filtered Accel + GPS Active"
-            fallbackSensor != null -> "Filtered Accel Active (No GPS)"
-            else -> "No Hardware Accel Detected"
-        }
+        val sensorDesc = buildActiveSensorLabel(
+            walkAndStopMode = walkAndStopMode,
+            hasLinear = linearSensor != null,
+            hasFallback = fallbackSensor != null,
+            hasLocationPermission = hasLocationPermission
+        )
 
         val initialLat = _state.value.currentLat
         val initialLng = _state.value.currentLng
@@ -340,6 +347,7 @@ class LiveTelemetryCollector(context: Context) {
 
         _state.value = LiveTelemetryState(
             isRecording = true,
+            isPaused = false,
             isWalkAndStopMode = walkAndStopMode,
             speedKmh = if (walkAndStopMode) 36.0 else 0.0,
             currentLat = initialLat,
@@ -349,6 +357,62 @@ class LiveTelemetryCollector(context: Context) {
             sensorSourceLabel = sensorDesc
         )
 
+        registerActiveListeners(hasLocationPermission, walkAndStopMode)
+    }
+
+    /**
+     * Pauses sensor and GPS updates while preserving the active trip buffer and elapsed duration.
+     */
+    fun pauseRecording() {
+        val current = _state.value
+        if (!current.isRecording || current.isPaused) return
+        if (recordingStartMs > 0L) {
+            accumulatedElapsedMs += max(0L, System.currentTimeMillis() - recordingStartMs)
+            recordingStartMs = 0L
+        }
+        sensorManager.unregisterListener(sensorListener)
+        fusedLocationClient.removeLocationUpdates(locationCallback)
+        _state.update {
+            it.copy(
+                isPaused = true,
+                elapsedSeconds = accumulatedElapsedMs / 1000L,
+                sensorSourceLabel = "Paused (Tap Resume)"
+            )
+        }
+    }
+
+    /**
+     * Resumes a paused recording without clearing captured events, distance, or route breadcrumbs.
+     */
+    @SuppressLint("MissingPermission")
+    fun resumeRecording(hasLocationPermission: Boolean) {
+        val current = _state.value
+        if (!current.isRecording || !current.isPaused) return
+        val linearSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+        val fallbackSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        activeAccelSensor = linearSensor ?: fallbackSensor
+        usingRawAccelerometer = (linearSensor == null && fallbackSensor != null)
+        gravityInitialized = false
+        recordingStartMs = System.currentTimeMillis()
+        lastLocation = null
+
+        val sensorDesc = buildActiveSensorLabel(
+            walkAndStopMode = current.isWalkAndStopMode,
+            hasLinear = linearSensor != null,
+            hasFallback = fallbackSensor != null,
+            hasLocationPermission = hasLocationPermission
+        )
+        _state.update {
+            it.copy(
+                isPaused = false,
+                sensorSourceLabel = sensorDesc
+            )
+        }
+        registerActiveListeners(hasLocationPermission, current.isWalkAndStopMode)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerActiveListeners(hasLocationPermission: Boolean, walkAndStopMode: Boolean) {
         activeAccelSensor?.let { sensor ->
             sensorManager.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_UI)
         }
@@ -367,6 +431,21 @@ class LiveTelemetryCollector(context: Context) {
                 _state.update { it.copy(sensorSourceLabel = "Linear Accel Active (GPS Denied)") }
             }
         }
+    }
+
+    private fun buildActiveSensorLabel(
+        walkAndStopMode: Boolean,
+        hasLinear: Boolean,
+        hasFallback: Boolean,
+        hasLocationPermission: Boolean
+    ): String = when {
+        walkAndStopMode && (hasLinear || hasFallback) -> "Walk & Stop Venue Test (3-Axis + Urban Speed Sim)"
+        walkAndStopMode -> "Walk & Stop Venue Test (Simulated)"
+        hasLinear && hasLocationPermission -> "Linear Accel + GPS Active"
+        hasLinear -> "Linear Accel Active (No GPS)"
+        hasFallback && hasLocationPermission -> "Filtered Accel + GPS Active"
+        hasFallback -> "Filtered Accel Active (No GPS)"
+        else -> "No Hardware Accel Detected"
     }
 
     fun stopRecordingAndBuildPayload(profile: VehicleProfile): TripTelemetryPayload? {
@@ -423,9 +502,12 @@ class LiveTelemetryCollector(context: Context) {
     fun stopListeners() {
         sensorManager.unregisterListener(sensorListener)
         fusedLocationClient.removeLocationUpdates(locationCallback)
+        recordingStartMs = 0L
+        accumulatedElapsedMs = 0L
         _state.update {
             it.copy(
                 isRecording = false,
+                isPaused = false,
                 sensorSourceLabel = "Standby"
             )
         }

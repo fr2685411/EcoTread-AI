@@ -97,6 +97,7 @@ import com.example.data.prefs.AppPreferencesState
 import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.HudAccentTheme
 import com.example.data.prefs.ThemeMode
+import com.example.data.sensor.AndroidDriveServiceController
 import com.example.data.sensor.LiveTelemetryCollector
 import com.example.navigation.AppDeepLinkTarget
 import com.example.navigation.AppLinkConstants
@@ -345,7 +346,8 @@ fun MainHudScaffold(
                     accountPhoneNumber = currentUser?.phoneNumber,
                     initialVehicleId = prefsState.selectedVehicleId,
                     initialThemeMode = prefsState.themeMode,
-                    initialAccentTheme = prefsState.accentTheme
+                    initialAccentTheme = prefsState.accentTheme,
+                    driveServiceController = AndroidDriveServiceController(app)
                 )
             }
         }
@@ -659,6 +661,7 @@ fun MainHudScaffold(
                                 onOpenVehicleConfig = { showVehicleConfig = true },
                                 onStartLiveTrip = { hasLocation -> viewModel.startLiveRecording(hasLocation, walkAndStopMode = false) },
                                 onStartWalkAndStopTest = { viewModel.startLiveRecording(hasLocationPermission = false, walkAndStopMode = true) },
+                                onPauseOrResumeTrip = { hasLocation -> viewModel.pauseOrResumeLiveRecording(hasLocation) },
                                 onStopAndAnalyzeTrip = { viewModel.stopAndAnalyzeLiveTrip() },
                                 onRunJaipurDemo = { viewModel.runJaipurDemo() },
                                 onRetryAnalysis = { viewModel.retryLastAnalysis() },
