@@ -12,6 +12,7 @@ import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -225,6 +226,25 @@ class AppPreferencesStore(private val context: Context) {
             val updatedHazards = decodeGuestHazards(prefs[Keys.GUEST_HAZARDS_JSON])
                 .filterNot { it.tripId == tripId }
             prefs[Keys.GUEST_HAZARDS_JSON] = encodeGuestHazards(updatedHazards)
+        }
+    }
+
+    suspend fun readGuestSnapshot(): Pair<List<TripRecord>, List<MunicipalHazardRecord>> {
+        val prefs = appContext.ecoTreadDataStore.data.firstOrNull()
+            ?: return emptyList<TripRecord>() to emptyList()
+        return decodeGuestTrips(prefs[Keys.GUEST_TRIPS_JSON]) to decodeGuestHazards(prefs[Keys.GUEST_HAZARDS_JSON])
+    }
+
+    suspend fun removeMigratedGuestTrips(migratedTripIds: Set<String>) {
+        if (migratedTripIds.isEmpty()) return
+        appContext.ecoTreadDataStore.edit { prefs ->
+            val remainingTrips = decodeGuestTrips(prefs[Keys.GUEST_TRIPS_JSON])
+                .filterNot { it.id in migratedTripIds }
+            prefs[Keys.GUEST_TRIPS_JSON] = encodeGuestTrips(remainingTrips)
+
+            val remainingHazards = decodeGuestHazards(prefs[Keys.GUEST_HAZARDS_JSON])
+                .filterNot { it.tripId in migratedTripIds }
+            prefs[Keys.GUEST_HAZARDS_JSON] = encodeGuestHazards(remainingHazards)
         }
     }
 

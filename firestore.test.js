@@ -244,3 +244,70 @@ test("Cross-user isolation: Bob cannot read, write, update, or delete Alice's tr
     })
   );
 });
+
+function validUserProfilePayload(uid, created, overrides = {}) {
+  return {
+    userId: uid,
+    displayName: "Alice Driver",
+    email: "alice@example.com",
+    selectedVehicleId: "tata_nexon_petrol",
+    vehicleClass: "Tata Nexon Fearless 1.2L Turbo",
+    powertrain: "ICE_PETROL",
+    kerbWeightKg: 1285,
+    passengerCargoKg: 120,
+    city: "Jaipur, Rajasthan",
+    corridor: "Tonk Road",
+    priorBrakeWearPercent: 42.0,
+    priorTireWearPercent: 36.0,
+    themeMode: "DARK",
+    accentTheme: "EMERALD_HUD",
+    createdAt: created,
+    updatedAt: created,
+    ...overrides,
+  };
+}
+
+test("Owner can create, read, and partially update /users/{userId} profile while preserving createdAt immutability", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validUserProfilePayload(ALICE_UID, created))
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      selectedVehicleId: "tata_nexon_ev",
+      vehicleClass: "Tata Nexon.ev 45 kWh Empowered+",
+      powertrain: "EV",
+      kerbWeightKg: 1510,
+      passengerCargoKg: 150,
+      customVehiclesJson: "[{\"id\":\"custom_byd_seal\"}]",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Immutable createdAt cannot be modified
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Unauthenticated and cross-user profile access denied
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      city: "Delhi",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(aliceDb.collection("users").get());
+});
+

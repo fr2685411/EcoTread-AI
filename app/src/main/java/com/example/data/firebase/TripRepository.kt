@@ -4,9 +4,16 @@ import android.content.Context
 import com.example.R
 import com.example.data.model.En237AnalysisReport
 import com.example.data.model.HazardStatus
+import com.example.data.model.IndianVehicleSpec
 import com.example.data.model.MunicipalHazardRecord
+import com.example.data.model.PowertrainType
 import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
+import com.example.data.model.UserProfileRecord
+import com.example.data.model.VehicleProfile
+import com.example.data.model.encodeCustomVehiclesJson
+import com.example.data.prefs.HudAccentTheme
+import com.example.data.prefs.ThemeMode
 import com.example.ui.auth.authStateFlow
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -53,6 +60,98 @@ class TripRepository(
     private fun Double.safeFiniteNonNegative(maxVal: Double? = null): Double {
         val finite = if (isFinite()) coerceAtLeast(0.0) else 0.0
         return if (maxVal != null) finite.coerceAtMost(maxVal) else finite
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeUserProfile(userId: String): Flow<UserProfileRecord?> {
+        if (userId.isBlank()) return emptyFlow()
+        val path = "users/$userId"
+        return auth.authStateFlow()
+            .map { it?.uid == userId }
+            .distinctUntilChanged()
+            .flatMapLatest { isActiveOwner ->
+                if (!isActiveOwner) {
+                    emptyFlow()
+                } else {
+                    flow {
+                        val uid = requireAuthorizedUserId(userId)
+                        emitAll(
+                            db.collection("users").document(uid)
+                                .snapshots()
+                                .map { snapshot ->
+                                    if (!snapshot.exists()) null
+                                    else snapshot.toObject(
+                                        UserProfileRecord::class.java,
+                                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                    )
+                                }
+                        )
+                    }.catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                            handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                        }
+                        throw error
+                    }
+                }
+            }
+    }
+
+    suspend fun syncUserProfile(
+        userId: String,
+        displayName: String,
+        email: String?,
+        phoneNumber: String?,
+        vehicleProfile: VehicleProfile,
+        customVehicles: List<IndianVehicleSpec>,
+        themeMode: ThemeMode,
+        accentTheme: HudAccentTheme
+    ): Result<Unit> {
+        val docPath = "users/$userId"
+        return try {
+            val uid = requireAuthorizedUserId(userId)
+            val docRef = db.collection("users").document(uid)
+            val existingSnap = docRef.get().await()
+
+            val commonFields = buildMap<String, Any> {
+                put("displayName", displayName.trim().ifBlank { "Driver" }.take(80))
+                email?.trim()?.takeIf { it.isNotBlank() }?.let { put("email", it.take(160)) }
+                phoneNumber?.trim()?.takeIf { it.isNotBlank() }?.let { put("phoneNumber", it.take(32)) }
+                put("selectedVehicleId", vehicleProfile.vehicleId.trim().ifBlank { "tata_nexon_petrol" }.take(64))
+                put("vehicleClass", vehicleProfile.vehicleClass.trim().ifBlank { "Sedan" }.take(60))
+                put("powertrain", vehicleProfile.powertrain.apiValue)
+                put("kerbWeightKg", vehicleProfile.kerbWeightKg.coerceIn(75, 40000))
+                put("passengerCargoKg", vehicleProfile.passengerCargoKg.coerceIn(0, 2000))
+                put("city", vehicleProfile.city.trim().ifBlank { "Jaipur, Rajasthan" }.take(80))
+                put("corridor", vehicleProfile.corridor.trim().ifBlank { "Live Urban Corridor" }.take(140))
+                put("priorBrakeWearPercent", vehicleProfile.previousCumulativeBrakeWearPercent.safeFiniteNonNegative(100.0))
+                put("priorTireWearPercent", vehicleProfile.previousCumulativeTireWearPercent.safeFiniteNonNegative(100.0))
+                put("customVehiclesJson", encodeCustomVehiclesJson(customVehicles))
+                put("themeMode", themeMode.name)
+                put("accentTheme", accentTheme.name)
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+
+            if (!existingSnap.exists()) {
+                val createFields = commonFields.toMutableMap().apply {
+                    put("userId", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createFields).await()
+            } else {
+                docRef.update(commonFields).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -287,6 +386,103 @@ class TripRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun migrateGuestTrip(
+        userId: String,
+        guestTrip: TripRecord,
+        linkedHazards: List<MunicipalHazardRecord>
+    ): Result<String> {
+        var docPath = "users/$userId/trips"
+        return try {
+            val uid = requireAuthorizedUserId(userId)
+            val tripRef = db.collection("users").document(uid).collection("trips").document()
+            docPath = tripRef.path
+
+            val sanitizedCorridor = guestTrip.corridor.trim().ifBlank { "Urban Corridor" }.take(140)
+            val sanitizedPowertrain = PowertrainType.fromRaw(guestTrip.powertrain).apiValue
+            val sanitizedHazards = linkedHazards.take(100)
+
+            val tripData = buildMap<String, Any> {
+                put("userId", uid)
+                put("city", guestTrip.city.trim().ifBlank { "Unknown City" }.take(80))
+                put("corridor", sanitizedCorridor)
+                put("distanceKm", guestTrip.distanceKm.safeFiniteNonNegative(5000.0))
+                put("vehicleClass", guestTrip.vehicleClass.trim().ifBlank { "Sedan" }.take(60))
+                put("powertrain", sanitizedPowertrain)
+                put("estimatedMassKg", guestTrip.estimatedMassKg.toInt().coerceIn(100, 40000))
+                put("demoMode", guestTrip.demoMode)
+                put("ecoDrivingScore", guestTrip.ecoDrivingScore.toInt().coerceIn(0, 100))
+                put("roadQualityIndex", guestTrip.roadQualityIndex.toInt().coerceIn(0, 100))
+                put("filteredFalsePositivesCount", guestTrip.filteredFalsePositivesCount.toInt().coerceIn(0, 10000))
+                put("brakePm25Mg", guestTrip.brakePm25Mg.safeFiniteNonNegative())
+                put("brakePm10Mg", guestTrip.brakePm10Mg.safeFiniteNonNegative())
+                put("tirePm25Mg", guestTrip.tirePm25Mg.safeFiniteNonNegative())
+                put("tirePm10Mg", guestTrip.tirePm10Mg.safeFiniteNonNegative())
+                put("resuspendedDustPm10Mg", guestTrip.resuspendedDustPm10Mg.safeFiniteNonNegative())
+                put("totalPmMg", guestTrip.totalPmMg.safeFiniteNonNegative())
+                put("evVsIceComparisonNote", guestTrip.evVsIceComparisonNote.trim().ifBlank { "No comparison available." }.take(600))
+                put("tripBrakeWearPercent", guestTrip.tripBrakeWearPercent.safeFiniteNonNegative(100.0))
+                put("tripTireWearPercent", guestTrip.tripTireWearPercent.safeFiniteNonNegative(100.0))
+                put("inspectionRequired", guestTrip.inspectionRequired)
+                put("safeMaintenanceAdvisory", guestTrip.safeMaintenanceAdvisory.trim().ifBlank { "Schedule inspection at a certified service center." }.take(600))
+                put("ecoSpeedRecommendations", guestTrip.ecoSpeedRecommendations.mapNotNull { it.trim().take(280).takeIf(String::isNotBlank) }.take(10))
+                put("upcomingRoadHazardWarnings", guestTrip.upcomingRoadHazardWarnings.mapNotNull { it.trim().take(280).takeIf(String::isNotBlank) }.take(20))
+                put("hotspotCount", sanitizedHazards.size)
+                put("dissipatedKineticEnergyKj", guestTrip.dissipatedKineticEnergyKj.safeFiniteNonNegative())
+                if (guestTrip.aqiCategory.isNotBlank() || guestTrip.aqiValue > 0L) {
+                    put("aqiValue", guestTrip.aqiValue.toInt().coerceIn(0, 2000))
+                    put("aqiCategory", guestTrip.aqiCategory.trim().ifBlank { "Moderate" }.take(80))
+                    put("ambientPm25UgM3", guestTrip.ambientPm25UgM3.safeFiniteNonNegative())
+                    put("aqiWeatherSummary", guestTrip.aqiWeatherSummary.trim().take(240))
+                    put("aqiHealthImpactNote", guestTrip.aqiHealthImpactNote.trim().take(600))
+                    put("aqiSourceAttribution", guestTrip.aqiSourceAttribution.trim().take(240))
+                }
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+
+            val batch = db.batch()
+            batch.set(tripRef, tripData)
+
+            sanitizedHazards.forEachIndexed { idx, h ->
+                val hazardRef = db.collection("users").document(uid).collection("hazards").document()
+                val lat = if (h.lat.isFinite()) h.lat.coerceIn(-90.0, 90.0) else 0.0
+                val lng = if (h.lng.isFinite()) h.lng.coerceIn(-180.0, 180.0) else 0.0
+                val safePriority = when {
+                    h.riskPriority.contains("P1") -> "CRITICAL (P1)"
+                    h.riskPriority.contains("P2") -> "HIGH (P2)"
+                    h.riskPriority.contains("P3") -> "MODERATE (P3)"
+                    else -> "LOW (P4)"
+                }
+                val hazardData = mapOf(
+                    "userId" to uid,
+                    "tripId" to tripRef.id,
+                    "corridor" to sanitizedCorridor,
+                    "hotspotId" to h.hotspotId.trim().ifBlank { "HS-${idx + 1}" }.take(64),
+                    "lat" to lat,
+                    "lng" to lng,
+                    "locationLabel" to h.locationLabel.trim().ifBlank { "Road Segment" }.take(160),
+                    "riskPriority" to safePriority,
+                    "detectedDefectType" to h.detectedDefectType.trim().ifBlank { "Surface Defect" }.take(160),
+                    "estimatedPm10SpikeMg" to h.estimatedPm10SpikeMg.safeFiniteNonNegative(),
+                    "recommendedAuthorityAction" to h.recommendedAuthorityAction.trim().ifBlank { "Inspect road segment." }.take(400),
+                    "jurisdictionAgency" to h.jurisdictionAgency.trim().ifBlank { "JDA / JMC" }.take(32),
+                    "status" to HazardStatus.fromRaw(h.status).name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                batch.set(hazardRef, hazardData)
+            }
+
+            batch.commit().await()
+            Result.success(tripRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
             Result.failure(e)
         }
     }

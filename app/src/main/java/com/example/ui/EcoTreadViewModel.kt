@@ -11,15 +11,22 @@ import com.example.data.model.En237AnalysisReport
 import com.example.data.model.HazardProximityHelper
 import com.example.data.model.HazardStatus
 import com.example.data.model.IndianRoadConditionsCatalog
+import com.example.data.model.IndianVehicleCatalog
 import com.example.data.model.IndianVehicleSpec
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.MunicipalHazardRecord
+import com.example.data.model.PowertrainType
 import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
+import com.example.data.model.UserProfileRecord
 import com.example.data.model.VehicleProfile
+import com.example.data.model.VehicleSegment
 import com.example.data.model.WebRoadOverlayState
+import com.example.data.model.decodeCustomVehiclesJson
 import com.example.data.network.LiveRoadConditionRepository
 import com.example.data.prefs.AppPreferencesStore
+import com.example.data.prefs.HudAccentTheme
+import com.example.data.prefs.ThemeMode
 import com.example.data.sensor.LiveTelemetryCollector
 import com.example.data.sensor.LiveTelemetryState
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -33,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -44,6 +52,18 @@ sealed interface CloudFeedState<out T> {
     data object Loading : CloudFeedState<Nothing>
     data class Success<T>(val data: T) : CloudFeedState<T>
     data class Error(val message: String) : CloudFeedState<Nothing>
+}
+
+sealed interface ServerSyncState {
+    data object Syncing : ServerSyncState
+    data class CloudSynced(
+        val userId: String,
+        val profileSynced: Boolean,
+        val tripsCount: Int,
+        val pendingRetryCount: Int = 0
+    ) : ServerSyncState
+    data class LocalGuestOnly(val localTripsCount: Int = 0) : ServerSyncState
+    data class CloudError(val message: String, val pendingRetryCount: Int = 0) : ServerSyncState
 }
 
 sealed interface AnalysisUiState {
@@ -75,10 +95,19 @@ class EcoTreadViewModel(
     private val prefsStore: AppPreferencesStore,
     private val currentUserId: String,
     private val isGuestMode: Boolean,
+    private var accountDisplayName: String = "Driver",
+    private var accountEmail: String? = null,
+    private var accountPhoneNumber: String? = null,
+    initialVehicleId: String = "tata_nexon_petrol",
+    initialThemeMode: ThemeMode = ThemeMode.DARK,
+    initialAccentTheme: HudAccentTheme = HudAccentTheme.EMERALD_HUD,
     private val roadConditionRepository: LiveRoadConditionRepository = LiveRoadConditionRepository()
 ) : ViewModel() {
 
     private val cloudRetryTrigger = MutableStateFlow(0)
+    private var currentThemeMode: ThemeMode = initialThemeMode
+    private var currentAccentTheme: HudAccentTheme = initialAccentTheme
+    private var hasAppliedRemoteProfile = false
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val tripsState: StateFlow<CloudFeedState<List<TripRecord>>> =
@@ -130,9 +159,35 @@ class EcoTreadViewModel(
             initialValue = CloudFeedState.Loading
         )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val userProfileCloudState: StateFlow<CloudFeedState<UserProfileRecord?>> =
+        cloudRetryTrigger.flatMapLatest {
+            if (isGuestMode) {
+                flowOf(CloudFeedState.Success(null))
+            } else {
+                repository.observeUserProfile(currentUserId)
+                    .map<UserProfileRecord?, CloudFeedState<UserProfileRecord?>> { CloudFeedState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val rootError = firestoreError ?: error
+                        Log.w(TAG, "Error observing user profile", rootError)
+                        emit(CloudFeedState.Error(rootError.message ?: "Unable to connect to user profile database."))
+                    }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = CloudFeedState.Loading
+        )
+
     val liveTelemetry: StateFlow<LiveTelemetryState> = telemetryCollector.state
 
-    private val _vehicleProfile = MutableStateFlow(VehicleProfile())
+    private val _vehicleProfile = MutableStateFlow(
+        IndianVehicleCatalog.findById(initialVehicleId).toVehicleProfile()
+    )
     val vehicleProfile: StateFlow<VehicleProfile> = _vehicleProfile.asStateFlow()
 
     private val _customVehicles = MutableStateFlow<List<IndianVehicleSpec>>(emptyList())
@@ -149,6 +204,55 @@ class EcoTreadViewModel(
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _lastSyncWriteError = MutableStateFlow<String?>(null)
+    private val _isSyncingNow = MutableStateFlow(false)
+    private val _pendingCloudUploads = MutableStateFlow<List<Pair<TripTelemetryPayload, En237AnalysisReport>>>(emptyList())
+
+    val serverSyncState: StateFlow<ServerSyncState> =
+        combine(
+            tripsState,
+            userProfileCloudState,
+            _lastSyncWriteError,
+            _isSyncingNow,
+            _pendingCloudUploads
+        ) { tripsFeed, profileFeed, writeError, syncingNow, pendingUploads ->
+            when {
+                isGuestMode -> {
+                    val guestTripsCount = (tripsFeed as? CloudFeedState.Success)?.data?.size ?: 0
+                    ServerSyncState.LocalGuestOnly(localTripsCount = guestTripsCount)
+                }
+                syncingNow -> ServerSyncState.Syncing
+                writeError != null -> ServerSyncState.CloudError(
+                    message = writeError,
+                    pendingRetryCount = pendingUploads.size
+                )
+                profileFeed is CloudFeedState.Error -> ServerSyncState.CloudError(
+                    message = profileFeed.message,
+                    pendingRetryCount = pendingUploads.size
+                )
+                tripsFeed is CloudFeedState.Error -> ServerSyncState.CloudError(
+                    message = tripsFeed.message,
+                    pendingRetryCount = pendingUploads.size
+                )
+                tripsFeed is CloudFeedState.Loading || profileFeed is CloudFeedState.Loading ->
+                    ServerSyncState.Syncing
+                else -> {
+                    val profile = (profileFeed as? CloudFeedState.Success)?.data
+                    val tripsCount = (tripsFeed as? CloudFeedState.Success)?.data?.size ?: 0
+                    ServerSyncState.CloudSynced(
+                        userId = currentUserId,
+                        profileSynced = profile != null,
+                        tripsCount = tripsCount,
+                        pendingRetryCount = pendingUploads.size
+                    )
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = if (isGuestMode) ServerSyncState.LocalGuestOnly(0) else ServerSyncState.Syncing
+        )
 
     private val _webRoadOverlay = MutableStateFlow(
         WebRoadOverlayState(
@@ -191,12 +295,214 @@ class EcoTreadViewModel(
             initialValue = null
         )
 
+    init {
+        if (!isGuestMode) {
+            observeAndBootstrapCloudProfile()
+            migratePendingGuestTrips()
+        }
+    }
+
+    private fun observeAndBootstrapCloudProfile() {
+        viewModelScope.launch {
+            userProfileCloudState.collect { feed ->
+                if (feed is CloudFeedState.Success) {
+                    val remote = feed.data
+                    if (remote == null) {
+                        // First time on cloud for this user: write initial /users/{uid} record
+                        if (!hasAppliedRemoteProfile) {
+                            hasAppliedRemoteProfile = true
+                            syncProfileToCloud(silent = true)
+                        }
+                    } else if (!hasAppliedRemoteProfile) {
+                        hasAppliedRemoteProfile = true
+                        applyRemoteUserProfile(remote)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun applyRemoteUserProfile(remote: UserProfileRecord) {
+        val decodedCustoms = decodeCustomVehiclesJson(remote.customVehiclesJson)
+        if (decodedCustoms.isNotEmpty()) {
+            _customVehicles.value = (decodedCustoms + _customVehicles.value).distinctBy { it.id }.take(10)
+        }
+        val catalogMatch = (_customVehicles.value + IndianVehicleCatalog.vehicles)
+            .firstOrNull { it.id == remote.selectedVehicleId }
+        val updatedProfile = if (catalogMatch != null) {
+            catalogMatch.toVehicleProfile(
+                passengerCargoKg = remote.passengerCargoKg.toInt(),
+                city = remote.city.ifBlank { "Jaipur, Rajasthan" },
+                corridor = remote.corridor.ifBlank { "Live Urban Corridor" },
+                priorBrakeWearPercent = remote.priorBrakeWearPercent,
+                priorTireWearPercent = remote.priorTireWearPercent
+            )
+        } else {
+            val pt = PowertrainType.fromRaw(remote.powertrain)
+            val customSpec = IndianVehicleSpec(
+                id = remote.selectedVehicleId.ifBlank { "custom_synced" },
+                brand = remote.vehicleClass.substringBefore(" ").ifBlank { "Synced" },
+                model = remote.vehicleClass.substringAfter(" ", remote.vehicleClass).ifBlank { "Vehicle" },
+                variant = "Cloud Synced",
+                segment = VehicleSegment.SEDAN,
+                powertrain = pt,
+                kerbWeightKg = remote.kerbWeightKg.toInt().coerceIn(75, 40000),
+                engineOrBatterySpec = pt.displayLabel,
+                powerOutput = "Cloud Calibrated",
+                torqueNm = 160,
+                tireSpec = "Standard Radial",
+                regenNote = "Synced from Firebase user profile.",
+                isCustomGrounded = true
+            )
+            customSpec.toVehicleProfile(
+                passengerCargoKg = remote.passengerCargoKg.toInt(),
+                city = remote.city.ifBlank { "Jaipur, Rajasthan" },
+                corridor = remote.corridor.ifBlank { "Live Urban Corridor" },
+                priorBrakeWearPercent = remote.priorBrakeWearPercent,
+                priorTireWearPercent = remote.priorTireWearPercent
+            )
+        }
+        _vehicleProfile.value = updatedProfile
+        prefsStore.setSelectedVehicleId(updatedProfile.vehicleId)
+        val remoteTheme = ThemeMode.fromRaw(remote.themeMode)
+        val remoteAccent = HudAccentTheme.fromRaw(remote.accentTheme)
+        currentThemeMode = remoteTheme
+        currentAccentTheme = remoteAccent
+        prefsStore.setThemeMode(remoteTheme)
+        prefsStore.setAccentTheme(remoteAccent)
+    }
+
+    private fun migratePendingGuestTrips() {
+        viewModelScope.launch {
+            if (isGuestMode) return@launch
+            try {
+                val (guestTrips, guestHazards) = prefsStore.readGuestSnapshot()
+                if (guestTrips.isEmpty()) return@launch
+
+                _isSyncingNow.value = true
+                val migratedIds = mutableSetOf<String>()
+                var lastErr: String? = null
+                for (trip in guestTrips) {
+                    val linked = guestHazards.filter { it.tripId == trip.id }
+                    val res = repository.migrateGuestTrip(currentUserId, trip, linked)
+                    if (res.isSuccess) {
+                        migratedIds += trip.id
+                    } else {
+                        lastErr = res.exceptionOrNull()?.localizedMessage ?: "Guest migration failed"
+                    }
+                }
+                if (migratedIds.isNotEmpty()) {
+                    prefsStore.removeMigratedGuestTrips(migratedIds)
+                    _lastSyncWriteError.value = null
+                    _snackbarMessage.value = "Synced ${migratedIds.size} offline trip(s) to cloud database."
+                } else if (lastErr != null) {
+                    _lastSyncWriteError.value = lastErr
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Guest trip migration failed", e)
+            } finally {
+                _isSyncingNow.value = false
+            }
+        }
+    }
+
+    fun updateAccountAndThemeMetadata(
+        displayName: String,
+        email: String?,
+        phoneNumber: String?,
+        themeMode: ThemeMode,
+        accentTheme: HudAccentTheme
+    ) {
+        val changed = accountDisplayName != displayName ||
+            accountEmail != email ||
+            accountPhoneNumber != phoneNumber ||
+            currentThemeMode != themeMode ||
+            currentAccentTheme != accentTheme
+
+        accountDisplayName = displayName
+        accountEmail = email
+        accountPhoneNumber = phoneNumber
+        currentThemeMode = themeMode
+        currentAccentTheme = accentTheme
+
+        if (!isGuestMode && changed && hasAppliedRemoteProfile) {
+            viewModelScope.launch { syncProfileToCloud(silent = true) }
+        }
+    }
+
+    private suspend fun syncProfileToCloud(silent: Boolean): Boolean {
+        if (isGuestMode) return false
+        val res = repository.syncUserProfile(
+            userId = currentUserId,
+            displayName = accountDisplayName,
+            email = accountEmail,
+            phoneNumber = accountPhoneNumber,
+            vehicleProfile = _vehicleProfile.value,
+            customVehicles = _customVehicles.value,
+            themeMode = currentThemeMode,
+            accentTheme = currentAccentTheme
+        )
+        return if (res.isSuccess) {
+            _lastSyncWriteError.value = null
+            if (!silent) {
+                _snackbarMessage.value = "Driver profile & garage synced to server."
+            }
+            true
+        } else {
+            val err = res.exceptionOrNull()?.localizedMessage ?: "Failed to save user profile to Firestore."
+            _lastSyncWriteError.value = err
+            if (!silent) {
+                _snackbarMessage.value = "Database sync failed: $err"
+            }
+            false
+        }
+    }
+
     fun retryCloudSync() {
         cloudRetryTrigger.value += 1
+        if (isGuestMode) return
+        viewModelScope.launch {
+            _isSyncingNow.value = true
+            try {
+                syncProfileToCloud(silent = true)
+                val pending = _pendingCloudUploads.value
+                if (pending.isNotEmpty()) {
+                    val remaining = mutableListOf<Pair<TripTelemetryPayload, En237AnalysisReport>>()
+                    var syncedCount = 0
+                    for ((payload, report) in pending) {
+                        val res = repository.saveAnalyzedTrip(currentUserId, payload, report)
+                        if (res.isSuccess) {
+                            syncedCount++
+                        } else {
+                            remaining += (payload to report)
+                            _lastSyncWriteError.value = res.exceptionOrNull()?.localizedMessage ?: "Cloud save error"
+                        }
+                    }
+                    _pendingCloudUploads.value = remaining
+                    if (remaining.isEmpty()) {
+                        _lastSyncWriteError.value = null
+                    }
+                    if (syncedCount > 0) {
+                        _snackbarMessage.value = "Synced $syncedCount queued trip(s) to server."
+                    }
+                }
+                migratePendingGuestTrips()
+            } finally {
+                _isSyncingNow.value = false
+            }
+        }
     }
 
     fun updateVehicleProfile(updated: VehicleProfile) {
         _vehicleProfile.value = updated
+        if (!isGuestMode) {
+            viewModelScope.launch {
+                prefsStore.setSelectedVehicleId(updated.vehicleId)
+                syncProfileToCloud(silent = false)
+            }
+        }
     }
 
     fun lookupCustomVehicle(query: String) {
@@ -211,6 +517,9 @@ class EcoTreadViewModel(
                 val spec = aiEngine.lookupCustomVehicleWithSearch(clean)
                 _customVehicles.value = (listOf(spec) + _customVehicles.value.filterNot { it.id == spec.id }).take(10)
                 _customLookupState.value = CustomVehicleLookupState.Success(spec)
+                if (!isGuestMode) {
+                    syncProfileToCloud(silent = true)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -291,15 +600,21 @@ class EcoTreadViewModel(
 
                 if (isGuestMode) {
                     prefsStore.saveGuestTrip(payload, report)
-                    _snackbarMessage.value = "Guest Mode: ${report.municipalAuthorityRiskMatrix.size} ticket(s) saved locally on-device."
+                    _snackbarMessage.value = "Guest Mode (local): ${report.municipalAuthorityRiskMatrix.size} ticket(s) saved on device."
                 } else {
+                    _isSyncingNow.value = true
                     val saveResult = repository.saveAnalyzedTrip(currentUserId, payload, report)
                     if (saveResult.isFailure) {
                         val saveErr = saveResult.exceptionOrNull()?.localizedMessage ?: "Cloud sync failed."
-                        _snackbarMessage.value = "Analyzed locally, cloud save failed: $saveErr"
+                        _pendingCloudUploads.value = (_pendingCloudUploads.value + (payload to report)).takeLast(10)
+                        _lastSyncWriteError.value = saveErr
+                        _snackbarMessage.value = "Analyzed! Queued for retry — DB error: $saveErr"
                     } else {
-                        _snackbarMessage.value = "Trip & ${report.municipalAuthorityRiskMatrix.size} hazard ticket(s) synced to cloud."
+                        _lastSyncWriteError.value = null
+                        syncProfileToCloud(silent = true)
+                        _snackbarMessage.value = "Saved to server: Trip & ${report.municipalAuthorityRiskMatrix.size} hazard ticket(s)."
                     }
+                    _isSyncingNow.value = false
                 }
 
                 _analysisState.value = AnalysisUiState.Idle
@@ -358,10 +673,13 @@ class EcoTreadViewModel(
                 _snackbarMessage.value = "${hazard.hotspotId} marked ${next.label} (local)"
             } else {
                 val res = repository.updateHazardStatus(currentUserId, hazard.id, next)
-                _snackbarMessage.value = if (res.isSuccess) {
-                    "${hazard.hotspotId} marked ${next.label}"
+                if (res.isSuccess) {
+                    _lastSyncWriteError.value = null
+                    _snackbarMessage.value = "${hazard.hotspotId} marked ${next.label}"
                 } else {
-                    res.exceptionOrNull()?.localizedMessage ?: "Failed to update ticket status"
+                    val err = res.exceptionOrNull()?.localizedMessage ?: "Failed to update ticket status"
+                    _lastSyncWriteError.value = err
+                    _snackbarMessage.value = err
                 }
             }
         }
@@ -374,10 +692,13 @@ class EcoTreadViewModel(
                 _snackbarMessage.value = "Trip removed from local guest storage"
             } else {
                 val res = repository.deleteTrip(currentUserId, tripId)
-                _snackbarMessage.value = if (res.isSuccess) {
-                    "Trip removed from cloud history"
+                if (res.isSuccess) {
+                    _lastSyncWriteError.value = null
+                    _snackbarMessage.value = "Trip removed from cloud history"
                 } else {
-                    res.exceptionOrNull()?.localizedMessage ?: "Failed to delete trip"
+                    val err = res.exceptionOrNull()?.localizedMessage ?: "Failed to delete trip"
+                    _lastSyncWriteError.value = err
+                    _snackbarMessage.value = err
                 }
             }
         }
@@ -392,3 +713,4 @@ class EcoTreadViewModel(
         telemetryCollector.stopListeners()
     }
 }
+

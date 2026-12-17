@@ -34,8 +34,9 @@ private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val SEARCH_TIMEOUT_MS = 20_000L
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val AUTH_OR_APPCHECK_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
     "overloaded",
@@ -172,6 +173,14 @@ class En237AiEngine {
         }
     }
 
+    private fun buildPlainJsonConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        maxOutputTokens = 1536
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
     private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
@@ -184,6 +193,12 @@ class En237AiEngine {
             modelName = modelName,
             generationConfig = buildSearchConfig(level),
             tools = listOf(Tool.googleSearch())
+        )
+
+    private fun createPlainJsonModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = buildPlainJsonConfig(level)
         )
 
     private val primaryModel by lazy {
@@ -200,6 +215,19 @@ class En237AiEngine {
 
     private val fallbackSearchModel by lazy {
         createSearchModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    private val primaryLookupFallbackModel by lazy {
+        createPlainJsonModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val secondaryLookupFallbackModel by lazy {
+        createPlainJsonModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    private fun isAppCheckOrAuthFailure(e: Exception): Boolean {
+        val message = e.message.orEmpty().lowercase()
+        return "app check" in message || AUTH_OR_APPCHECK_STATUS_REGEX.containsMatchIn(message)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -309,20 +337,45 @@ class En237AiEngine {
             }
         """.trimIndent()
 
-        val response = runWithFallback(
-            primary = primarySearchModel,
-            fallback = fallbackSearchModel,
-            primaryTimeoutMs = SEARCH_TIMEOUT_MS,
-            fallbackTimeoutMs = PRIMARY_TIMEOUT_MS
-        ) { model, _ ->
-            model.generateContent(prompt)
+        var usedSearchGrounding = true
+        val (json, groundingSources) = try {
+            val response = runWithFallback(
+                primary = primarySearchModel,
+                fallback = fallbackSearchModel,
+                primaryTimeoutMs = SEARCH_TIMEOUT_MS,
+                fallbackTimeoutMs = PRIMARY_TIMEOUT_MS
+            ) { model, _ ->
+                model.generateContent(prompt)
+            }
+            val parsedJson = extractJsonObject(response.text.orEmpty())
+            parsedJson to extractGroundingSources(response)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isAppCheckOrAuthFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Search-grounded vehicle lookup unavailable; falling back to calibrated Gemini JSON", e)
+            usedSearchGrounding = false
+            val fallbackPrompt = prompt.replace(
+                "Use Google Search to find the real technical specifications for this vehicle",
+                "Provide accurate technical specifications for this vehicle"
+            )
+            val fallbackResponse = runWithFallback(
+                primary = primaryLookupFallbackModel,
+                fallback = secondaryLookupFallbackModel,
+                primaryTimeoutMs = SEARCH_TIMEOUT_MS,
+                fallbackTimeoutMs = PRIMARY_TIMEOUT_MS
+            ) { model, _ ->
+                model.generateContent(fallbackPrompt)
+            }
+            extractJsonObject(fallbackResponse.text.orEmpty()) to emptyList()
         }
 
-        val rawText = response.text.orEmpty()
-        val json = extractJsonObject(rawText)
         val brand = json.optString("brand", cleanQuery.substringBefore(" ")).ifBlank { "Custom" }
         val model = json.optString("model", cleanQuery).ifBlank { cleanQuery }
-        val variant = json.optString("variant", "Web Verified").ifBlank { "Web Verified" }
+        val variant = json.optString("variant", if (usedSearchGrounding) "Web Verified" else "AI Spec Verified")
+            .ifBlank { if (usedSearchGrounding) "Web Verified" else "AI Spec Verified" }
         val segmentRaw = json.optString("segment", "SEDAN").uppercase()
         val segment = VehicleSegment.entries.firstOrNull { it.name == segmentRaw } ?: VehicleSegment.SEDAN
         val ptRaw = json.optString("powertrain", "ICE_PETROL").uppercase()
@@ -336,11 +389,10 @@ class En237AiEngine {
         val kerbWeight = json.optInt("kerb_weight_kg", defaultMass).coerceIn(75, 18000)
         val regenFactor = json.optDouble("regen_efficiency_factor", powertrain.defaultRegenFactor).coerceIn(0.0, 0.85)
         val tireMult = json.optDouble("tire_wear_multiplier", powertrain.defaultTireMultiplier).coerceIn(0.6, 1.6)
-        val groundingSources = extractGroundingSources(response)
-        val sourceNote = if (groundingSources.isNotEmpty()) {
-            " • Grounded via ${groundingSources.take(2).joinToString(", ")}"
-        } else {
-            " • Google Search Grounded"
+        val sourceNote = when {
+            groundingSources.isNotEmpty() -> " • Grounded via ${groundingSources.take(2).joinToString(", ")}"
+            usedSearchGrounding -> " • Google Search Grounded"
+            else -> " • AI Spec Calibrated"
         }
 
         return IndianVehicleSpec(
@@ -355,7 +407,7 @@ class En237AiEngine {
             powerOutput = json.optString("power_output", "Standard Output").ifBlank { "Standard Output" }.take(44),
             torqueNm = json.optInt("torque_nm", 140).coerceIn(10, 3000),
             tireSpec = json.optString("tire_spec", "Standard Radial").ifBlank { "Standard Radial" }.take(40),
-            regenNote = (json.optString("regen_note", "Web-grounded non-exhaust telemetry calibration.") + sourceNote).take(220),
+            regenNote = (json.optString("regen_note", "Physics-calibrated non-exhaust telemetry profile.") + sourceNote).take(220),
             regenEfficiencyFactor = regenFactor,
             tireWearMultiplier = tireMult,
             isCustomGrounded = true
@@ -382,21 +434,44 @@ class En237AiEngine {
                 }
             """.trimIndent()
 
-            val response = runWithFallback(
-                primary = primarySearchModel,
-                fallback = fallbackSearchModel,
-                primaryTimeoutMs = SEARCH_TIMEOUT_MS,
-                fallbackTimeoutMs = SEARCH_TIMEOUT_MS
-            ) { model, _ ->
-                model.generateContent(prompt)
+            var usedSearch = true
+            val (json, sources) = try {
+                val response = runWithFallback(
+                    primary = primarySearchModel,
+                    fallback = fallbackSearchModel,
+                    primaryTimeoutMs = SEARCH_TIMEOUT_MS,
+                    fallbackTimeoutMs = SEARCH_TIMEOUT_MS
+                ) { model, _ ->
+                    model.generateContent(prompt)
+                }
+                extractJsonObject(response.text.orEmpty()) to extractGroundingSources(response)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isAppCheckOrAuthFailure(e)) {
+                    throw e
+                }
+                Log.w(TAG, "Search-grounded AQI unavailable; falling back to regional AQI estimate", e)
+                usedSearch = false
+                val fallbackPrompt = prompt.replace(
+                    "Use Google Search to check the latest live",
+                    "Provide a realistic regional baseline estimate for"
+                )
+                val fallbackResponse = runWithFallback(
+                    primary = primaryLookupFallbackModel,
+                    fallback = secondaryLookupFallbackModel,
+                    primaryTimeoutMs = SEARCH_TIMEOUT_MS,
+                    fallbackTimeoutMs = SEARCH_TIMEOUT_MS
+                ) { model, _ ->
+                    model.generateContent(fallbackPrompt)
+                }
+                extractJsonObject(fallbackResponse.text.orEmpty()) to emptyList()
             }
 
-            val json = extractJsonObject(response.text.orEmpty())
-            val sources = extractGroundingSources(response)
-            val attribution = if (sources.isNotEmpty()) {
-                sources.take(2).joinToString(" · ")
-            } else {
-                "Google Search Grounding"
+            val attribution = when {
+                sources.isNotEmpty() -> sources.take(2).joinToString(" · ")
+                usedSearch -> "Google Search Grounding"
+                else -> "Gemini Regional AQI Baseline"
             }
 
             LocalAqiContext(

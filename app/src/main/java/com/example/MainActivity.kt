@@ -76,7 +76,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.ai.En237AiEngine
 import com.example.data.firebase.TripRepository
-import com.example.data.model.IndianVehicleCatalog
 import com.example.data.prefs.AppPreferencesState
 import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.HudAccentTheme
@@ -267,6 +266,14 @@ fun MainHudScaffold(
 ) {
     val isGuestMode = currentUser == null
     val sessionUid = currentUser?.uid ?: "guest_local"
+    val userDisplayName = if (currentUser == null) {
+        prefsState.guestDisplayName
+    } else {
+        currentUser.displayName?.takeIf { it.isNotBlank() }
+            ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
+            ?: currentUser.email?.substringBefore("@")
+            ?: "Driver"
+    }
 
     val viewModel: EcoTreadViewModel = viewModel(
         key = sessionUid,
@@ -283,7 +290,13 @@ fun MainHudScaffold(
                     telemetryCollector = LiveTelemetryCollector(app),
                     prefsStore = prefsStore,
                     currentUserId = sessionUid,
-                    isGuestMode = isGuestMode
+                    isGuestMode = isGuestMode,
+                    accountDisplayName = userDisplayName,
+                    accountEmail = currentUser?.email,
+                    accountPhoneNumber = currentUser?.phoneNumber,
+                    initialVehicleId = prefsState.selectedVehicleId,
+                    initialThemeMode = prefsState.themeMode,
+                    initialAccentTheme = prefsState.accentTheme
                 )
             }
         }
@@ -291,6 +304,7 @@ fun MainHudScaffold(
 
     val tripsState by viewModel.tripsState.collectAsStateWithLifecycle()
     val hazardsState by viewModel.hazardsState.collectAsStateWithLifecycle()
+    val serverSyncState by viewModel.serverSyncState.collectAsStateWithLifecycle()
     val liveTelemetry by viewModel.liveTelemetry.collectAsStateWithLifecycle()
     val vehicleProfile by viewModel.vehicleProfile.collectAsStateWithLifecycle()
     val customVehicles by viewModel.customVehicles.collectAsStateWithLifecycle()
@@ -302,19 +316,20 @@ fun MainHudScaffold(
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val webRoadOverlay by viewModel.webRoadOverlay.collectAsStateWithLifecycle()
 
-    LaunchedEffect(prefsState.selectedVehicleId) {
-        if (vehicleProfile.vehicleId != prefsState.selectedVehicleId && !prefsState.selectedVehicleId.startsWith("custom_")) {
-            val spec = IndianVehicleCatalog.findById(prefsState.selectedVehicleId)
-            viewModel.updateVehicleProfile(
-                spec.toVehicleProfile(
-                    passengerCargoKg = vehicleProfile.passengerCargoKg,
-                    city = vehicleProfile.city,
-                    corridor = vehicleProfile.corridor,
-                    priorBrakeWearPercent = vehicleProfile.previousCumulativeBrakeWearPercent,
-                    priorTireWearPercent = vehicleProfile.previousCumulativeTireWearPercent
-                )
-            )
-        }
+    LaunchedEffect(
+        userDisplayName,
+        currentUser?.email,
+        currentUser?.phoneNumber,
+        prefsState.themeMode,
+        prefsState.accentTheme
+    ) {
+        viewModel.updateAccountAndThemeMetadata(
+            displayName = userDisplayName,
+            email = currentUser?.email,
+            phoneNumber = currentUser?.phoneNumber,
+            themeMode = prefsState.themeMode,
+            accentTheme = prefsState.accentTheme
+        )
     }
 
     var showVehicleConfig by remember { mutableStateOf(false) }
@@ -361,15 +376,6 @@ fun MainHudScaffold(
         navigateTo(target.route)
         localSnackbar = target.label?.let { "Opened App Link: $it" } ?: "Opened App Link"
         onDeepLinkHandled()
-    }
-
-    val userDisplayName = if (currentUser == null) {
-        prefsState.guestDisplayName
-    } else {
-        currentUser.displayName?.takeIf { it.isNotBlank() }
-            ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
-            ?: currentUser.email?.substringBefore("@")
-            ?: "Driver"
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -524,6 +530,9 @@ fun MainHudScaffold(
                                 cumulativeWear = cumulativeWear,
                                 approachingAdvisory = approachingAdvisory,
                                 analysisState = analysisState,
+                                serverSyncState = serverSyncState,
+                                onRetryCloudSync = { viewModel.retryCloudSync() },
+                                onOpenAccountSync = { showAccountCenter = true },
                                 onOpenVehicleConfig = { showVehicleConfig = true },
                                 onStartLiveTrip = { hasLocation -> viewModel.startLiveRecording(hasLocation, walkAndStopMode = false) },
                                 onStartWalkAndStopTest = { viewModel.startLiveRecording(hasLocationPermission = false, walkAndStopMode = true) },

@@ -701,15 +701,19 @@ fun LiveMapScreen(
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
                         ) {
                             TextButton(
                                 onClick = {
                                     clipboard.setText(AnnotatedString("${context.packageName} | SHA-1: $appSha1"))
                                     onStatusFeedback("Package name and SHA-1 copied.")
                                 },
-                                modifier = Modifier.height(48.dp)
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("copy_sha1_button")
                             ) {
                                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -722,11 +726,28 @@ fun LiveMapScreen(
                                         MapsSetupHelper.MAPS_SDK_LIBRARY_URL
                                     )
                                 },
-                                modifier = Modifier.height(48.dp)
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("enable_maps_sdk_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Enable Maps SDK")
+                            }
+                            TextButton(
+                                onClick = {
+                                    MapsSetupHelper.openCloudConsoleUrl(
+                                        context,
+                                        MapsSetupHelper.MAPS_CREDENTIALS_URL
+                                    )
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("get_aiza_key_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Get AIza Key")
                             }
                         }
                     }

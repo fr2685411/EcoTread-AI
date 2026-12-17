@@ -119,9 +119,57 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserProfileRecord": {
+      "title": "UserProfileRecord",
+      "description": "Synced driver account, active vehicle garage selection, custom Gemini-grounded vehicle catalog, wear baseline, and UI theme preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Driver display name." },
+        "email": { "type": "string", "description": "Optional verified account email." },
+        "phoneNumber": { "type": "string", "description": "Optional linked E.164 phone number." },
+        "selectedVehicleId": { "type": "string", "description": "Selected catalog or custom vehicle ID." },
+        "vehicleClass": { "type": "string", "description": "Human-readable vehicle class/model label." },
+        "powertrain": {
+          "type": "string",
+          "enum": ["ICE_PETROL", "ICE_DIESEL", "HYBRID", "EV"],
+          "description": "Active vehicle powertrain."
+        },
+        "kerbWeightKg": { "type": "integer", "description": "Vehicle kerb weight in kg." },
+        "passengerCargoKg": { "type": "integer", "description": "Configured passenger + cargo load in kg." },
+        "city": { "type": "string", "description": "Default city/region for telemetry & AQI lookup." },
+        "corridor": { "type": "string", "description": "Default corridor label." },
+        "priorBrakeWearPercent": { "type": "number", "description": "Baseline brake pad wear percent (0-100)." },
+        "priorTireWearPercent": { "type": "number", "description": "Baseline tire wear percent (0-100)." },
+        "customVehiclesJson": { "type": "string", "description": "JSON array of Search-grounded custom IndianVehicleSpec records." },
+        "themeMode": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"], "description": "Synced display theme mode." },
+        "accentTheme": { "type": "string", "enum": ["EMERALD_HUD", "CYAN_PULSE", "AMBER_SPORT", "COBALT_EV"], "description": "Synced HUD accent theme." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "selectedVehicleId",
+        "vehicleClass",
+        "powertrain",
+        "kerbWeightKg",
+        "passengerCargoKg",
+        "city",
+        "corridor",
+        "themeMode",
+        "accentTheme",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileRecord" },
+      "description": "Per-user synced driver profile, vehicle garage, and wear calibration."
+    },
     "/users/{userId}/trips/{tripId}": {
       "schema": { "$ref": "#/entities/TripRecord" },
       "description": "Per-user analyzed trip telemetry reports."

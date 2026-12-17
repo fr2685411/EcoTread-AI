@@ -27,11 +27,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
@@ -43,6 +47,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -74,6 +79,7 @@ import com.example.data.model.PowertrainType
 import com.example.data.model.VehicleProfile
 import com.example.data.sensor.LiveTelemetryState
 import com.example.ui.AnalysisUiState
+import com.example.ui.ServerSyncState
 import com.example.ui.components.AxisTelemetryBar
 import com.example.ui.components.LiveWaveformChart
 
@@ -84,6 +90,9 @@ fun DriveHudScreen(
     cumulativeWear: CumulativeWearSummary = CumulativeWearSummary(),
     approachingAdvisory: DriverHazardAdvisory? = null,
     analysisState: AnalysisUiState,
+    serverSyncState: ServerSyncState = ServerSyncState.Syncing,
+    onRetryCloudSync: () -> Unit = {},
+    onOpenAccountSync: () -> Unit = {},
     onOpenVehicleConfig: () -> Unit,
     onStartLiveTrip: (Boolean) -> Unit,
     onStartWalkAndStopTest: () -> Unit = {},
@@ -122,6 +131,15 @@ fun DriveHudScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Firebase Database & Server Sync Status Card
+            item {
+                ServerSyncStatusCard(
+                    state = serverSyncState,
+                    onRetryCloudSync = onRetryCloudSync,
+                    onOpenAccountSync = onOpenAccountSync
+                )
+            }
+
             // Active Indian Vehicle & Garage Selector Card
             item {
                 Card(
@@ -755,6 +773,203 @@ private fun CumulativeWearRow(
             color = if (isAlert) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
         )
+    }
+}
+
+@Composable
+private fun ServerSyncStatusCard(
+    state: ServerSyncState,
+    onRetryCloudSync: () -> Unit,
+    onOpenAccountSync: () -> Unit
+) {
+    val containerColor = when (state) {
+        is ServerSyncState.CloudError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f)
+        is ServerSyncState.LocalGuestOnly -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+        is ServerSyncState.CloudSynced -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        is ServerSyncState.Syncing -> MaterialTheme.colorScheme.surfaceContainer
+    }
+    val borderColor = when (state) {
+        is ServerSyncState.CloudError -> MaterialTheme.colorScheme.error
+        is ServerSyncState.LocalGuestOnly -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+        is ServerSyncState.CloudSynced -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        is ServerSyncState.Syncing -> MaterialTheme.colorScheme.outline
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("server_sync_status_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    when (state) {
+                        is ServerSyncState.Syncing -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        is ServerSyncState.CloudSynced -> {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDone,
+                                contentDescription = "Cloud database connected",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        is ServerSyncState.LocalGuestOnly -> {
+                            Icon(
+                                imageVector = Icons.Filled.CloudOff,
+                                contentDescription = "Guest local-only mode",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        is ServerSyncState.CloudError -> {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = "Cloud database sync error",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = when (state) {
+                                is ServerSyncState.Syncing -> "Syncing with Firebase Server..."
+                                is ServerSyncState.CloudSynced ->
+                                    if (state.profileSynced) {
+                                        "Cloud Connected · Profile & ${state.tripsCount} trip(s) saved"
+                                    } else {
+                                        "Cloud Connected · ${state.tripsCount} trip(s) loaded"
+                                    }
+                                is ServerSyncState.LocalGuestOnly -> "Guest Mode (Local-Only)"
+                                is ServerSyncState.CloudError -> "Server Sync Attention Required"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (state is ServerSyncState.CloudError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        val subtitle = when (state) {
+                            is ServerSyncState.Syncing -> "Updating user profile, garage specs & trip history"
+                            is ServerSyncState.CloudSynced ->
+                                if (state.pendingRetryCount > 0) {
+                                    "${state.pendingRetryCount} trip(s) queued for retry"
+                                } else {
+                                    "Profile, garage & telemetry automatically synced"
+                                }
+                            is ServerSyncState.LocalGuestOnly ->
+                                if (state.localTripsCount > 0) {
+                                    "Not saved to server · ${state.localTripsCount} local trip(s) ready to migrate"
+                                } else {
+                                    "Not saved to server · Sign in with Google to save trips & garage"
+                                }
+                            is ServerSyncState.CloudError -> state.message
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state is ServerSyncState.CloudError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+
+                when (state) {
+                    is ServerSyncState.LocalGuestOnly -> {
+                        FilledTonalButton(
+                            onClick = onOpenAccountSync,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("guest_sign_in_sync_button")
+                        ) {
+                            Text("Sign In & Sync")
+                        }
+                    }
+                    is ServerSyncState.CloudSynced -> {
+                        if (state.pendingRetryCount > 0) {
+                            FilledTonalButton(
+                                onClick = onRetryCloudSync,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("retry_cloud_sync_button")
+                            ) {
+                                Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Retry (${state.pendingRetryCount})")
+                            }
+                        } else {
+                            IconButton(
+                                onClick = onRetryCloudSync,
+                                modifier = Modifier.testTag("retry_cloud_sync_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Sync now with Firebase server",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    is ServerSyncState.CloudError -> Unit
+                    is ServerSyncState.Syncing -> Unit
+                }
+            }
+
+            if (state is ServerSyncState.CloudError) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onRetryCloudSync,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("retry_cloud_sync_button")
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (state.pendingRetryCount > 0) "Retry Sync (${state.pendingRetryCount})"
+                            else "Retry Sync"
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenAccountSync,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("sync_account_button")
+                    ) {
+                        Text("Account")
+                    }
+                }
+            }
+        }
     }
 }
 

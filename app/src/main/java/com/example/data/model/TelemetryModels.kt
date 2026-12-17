@@ -505,3 +505,87 @@ data class MunicipalHazardRecord(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfileRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "Driver",
+    val email: String? = null,
+    val phoneNumber: String? = null,
+    val selectedVehicleId: String = "tata_nexon_petrol",
+    val vehicleClass: String = "Tata Nexon Fearless 1.2L Turbo",
+    val powertrain: String = PowertrainType.ICE_PETROL.apiValue,
+    val kerbWeightKg: Long = 1285L,
+    val passengerCargoKg: Long = 120L,
+    val city: String = "Jaipur, Rajasthan",
+    val corridor: String = "Live Urban Corridor",
+    val priorBrakeWearPercent: Double = 42.0,
+    val priorTireWearPercent: Double = 36.0,
+    val customVehiclesJson: String = "[]",
+    val themeMode: String = "DARK",
+    val accentTheme: String = "EMERALD_HUD",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun encodeCustomVehiclesJson(specs: List<IndianVehicleSpec>): String {
+    val array = JSONArray()
+    specs.take(10).forEach { v ->
+        array.put(
+            JSONObject().apply {
+                put("id", v.id.take(48))
+                put("brand", v.brand.take(36))
+                put("model", v.model.take(44))
+                put("variant", v.variant.take(40))
+                put("segment", v.segment.name)
+                put("powertrain", v.powertrain.apiValue)
+                put("kerbWeightKg", v.kerbWeightKg)
+                put("engineOrBatterySpec", v.engineOrBatterySpec.take(64))
+                put("powerOutput", v.powerOutput.take(44))
+                put("torqueNm", v.torqueNm)
+                put("tireSpec", v.tireSpec.take(40))
+                put("regenNote", v.regenNote.take(220))
+                put("regenEfficiencyFactor", v.regenEfficiencyFactor)
+                put("tireWearMultiplier", v.tireWearMultiplier)
+            }
+        )
+    }
+    return array.toString().take(15000)
+}
+
+fun decodeCustomVehiclesJson(raw: String?): List<IndianVehicleSpec> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return try {
+        val array = JSONArray(raw)
+        (0 until array.length()).mapNotNull { idx ->
+            val o = array.optJSONObject(idx) ?: return@mapNotNull null
+            val id = o.optString("id")
+            if (id.isBlank()) return@mapNotNull null
+            val segment = VehicleSegment.entries.firstOrNull { it.name == o.optString("segment") }
+                ?: VehicleSegment.SEDAN
+            val powertrain = PowertrainType.fromRaw(o.optString("powertrain"))
+            IndianVehicleSpec(
+                id = id.take(48),
+                brand = o.optString("brand", "Custom").ifBlank { "Custom" },
+                model = o.optString("model", "Vehicle").ifBlank { "Vehicle" },
+                variant = o.optString("variant", "Web Verified").ifBlank { "Web Verified" },
+                segment = segment,
+                powertrain = powertrain,
+                kerbWeightKg = o.optInt("kerbWeightKg", powertrain.defaultMassKg).coerceIn(75, 40000),
+                engineOrBatterySpec = o.optString("engineOrBatterySpec", powertrain.displayLabel),
+                powerOutput = o.optString("powerOutput", "Standard Output"),
+                torqueNm = o.optInt("torqueNm", 140).coerceIn(10, 3000),
+                tireSpec = o.optString("tireSpec", "Standard Radial"),
+                regenNote = o.optString("regenNote", "Synced custom vehicle spec."),
+                regenEfficiencyFactor = o.optDouble("regenEfficiencyFactor", powertrain.defaultRegenFactor).coerceIn(0.0, 0.85),
+                tireWearMultiplier = o.optDouble("tireWearMultiplier", powertrain.defaultTireMultiplier).coerceIn(0.6, 1.6),
+                isCustomGrounded = true
+            )
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+

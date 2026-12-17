@@ -20,8 +20,18 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    manifestPlaceholders["MAPS_API_KEY"] =
-      System.getenv("MAPS_API_KEY") ?: "YOUR_GOOGLE_MAPS_API_KEY"
+    val dotEnvMapsKey = rootProject.file(".env")
+      .takeIf { it.exists() }
+      ?.readLines()
+      ?.firstOrNull { it.trimStart().startsWith("MAPS_API_KEY=") }
+      ?.substringAfter("=")
+      ?.trim()
+      ?.trim('"', '\'')
+      .orEmpty()
+    val resolvedMapsKey = System.getenv("MAPS_API_KEY")?.trim().orEmpty()
+      .ifEmpty { dotEnvMapsKey }
+      .ifEmpty { "YOUR_GOOGLE_MAPS_API_KEY" }
+    manifestPlaceholders["MAPS_API_KEY"] = resolvedMapsKey
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
