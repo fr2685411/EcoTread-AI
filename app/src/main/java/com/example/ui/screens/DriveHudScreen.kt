@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -63,10 +65,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.model.JaipurDemoPreset
+import com.example.data.model.PowertrainType
 import com.example.data.model.VehicleProfile
 import com.example.data.sensor.LiveTelemetryState
 import com.example.ui.AnalysisUiState
 import com.example.ui.components.AxisTelemetryBar
+import com.example.ui.components.LiveWaveformChart
 
 @Composable
 fun DriveHudScreen(
@@ -110,53 +114,81 @@ fun DriveHudScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Vehicle Profile & Calibration Strip
+            // Active Indian Vehicle & Garage Selector Card
             item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.clickable(enabled = !liveTelemetry.isRecording && !isAnalyzing) {
+                        onOpenVehicleConfig()
+                    }
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.DirectionsCar,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Column {
-                                Text(
-                                    text = "${vehicleProfile.vehicleClass} · ${vehicleProfile.powertrain.displayLabel}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${vehicleProfile.estimatedMassKg} kg · Prior brake wear ${vehicleProfile.previousCumulativeBrakeWearPercent}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Icon(
+                                        imageVector = if (vehicleProfile.powertrain == PowertrainType.EV) {
+                                            Icons.Filled.Bolt
+                                        } else {
+                                            Icons.Filled.DirectionsCar
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(8.dp)
+                                            .size(22.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = vehicleProfile.vehicleClass,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${vehicleProfile.engineSpec} · ${vehicleProfile.powertrain.displayLabel}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenVehicleConfig,
+                                enabled = !liveTelemetry.isRecording && !isAnalyzing,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("configure_vehicle_button")
+                            ) {
+                                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Garage")
                             }
                         }
-                        FilledTonalButton(
-                            onClick = onOpenVehicleConfig,
-                            enabled = !liveTelemetry.isRecording && !isAnalyzing,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("configure_vehicle_button")
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Setup")
+                            HudSpecBadge("${vehicleProfile.estimatedMassKg} kg mass", Modifier.weight(1f))
+                            HudSpecBadge(vehicleProfile.powerLabel.substringBefore("@").trim(), Modifier.weight(1f))
+                            HudSpecBadge("${vehicleProfile.torqueNm} Nm", Modifier.weight(1f))
                         }
                     }
                 }
@@ -249,7 +281,7 @@ fun DriveHudScreen(
                 }
             }
 
-            // Live Sensor HUD Cockpit Card
+            // Live Sensor HUD Cockpit Card with Interactive Waveform Oscilloscope
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -265,7 +297,7 @@ fun DriveHudScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(110.dp)
+                                .height(112.dp)
                                 .clip(MaterialTheme.shapes.medium)
                         ) {
                             Image(
@@ -280,8 +312,8 @@ fun DriveHudScreen(
                                     .background(
                                         Brush.horizontalGradient(
                                             colors = listOf(
-                                                MaterialTheme.colorScheme.background.copy(alpha = 0.9f),
-                                                Color.Transparent
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)
                                             )
                                         )
                                     )
@@ -314,7 +346,7 @@ fun DriveHudScreen(
                                     }
                                 }
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
                                     shape = MaterialTheme.shapes.small,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                                 ) {
@@ -348,6 +380,11 @@ fun DriveHudScreen(
                             }
                         }
 
+                        LiveWaveformChart(
+                            samples = liveTelemetry.waveformHistory,
+                            isLiveRecording = liveTelemetry.isRecording
+                        )
+
                         AxisTelemetryBar(
                             axisLabel = "X-Axis",
                             axisMeaning = "Lateral Cornering",
@@ -367,11 +404,21 @@ fun DriveHudScreen(
                             highlightThresholdMs2 = 3.5
                         )
 
-                        Text(
-                            text = "Source: ${liveTelemetry.sensorSourceLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Source: ${liveTelemetry.sensorSourceLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = String.format("Peak Z: %.1f · Brake Y: %.1f", liveTelemetry.peakShockZMs2, liveTelemetry.peakBrakingYMs2),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
 
                         Button(
                             onClick = {
@@ -444,7 +491,7 @@ fun DriveHudScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Tonk Road → JLN Marg via Malviya Nagar · 8.4 km · 4 Telemetry Events",
+                                    text = "Tonk Road → JLN Marg via Malviya Nagar · 8.4 km · ${vehicleProfile.vehicleClass}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -518,5 +565,22 @@ fun DriveHudScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HudSpecBadge(label: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.extraSmall,
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            maxLines = 1
+        )
     }
 }

@@ -4,17 +4,25 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.History
@@ -31,6 +39,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -42,13 +51,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,22 +72,30 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.ai.En237AiEngine
 import com.example.data.firebase.TripRepository
+import com.example.data.model.IndianVehicleCatalog
+import com.example.data.prefs.AppPreferencesState
+import com.example.data.prefs.AppPreferencesStore
+import com.example.data.prefs.HudAccentTheme
+import com.example.data.prefs.ThemeMode
 import com.example.data.sensor.LiveTelemetryCollector
 import com.example.security.configureAppCheck
 import com.example.ui.EcoTreadViewModel
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.authStateFlow
-import com.example.ui.auth.signOut
+import com.example.ui.auth.buildSavedAccountEntry
+import com.example.ui.components.AccountCenterSheet
 import com.example.ui.components.TripReportModalSheet
-import com.example.ui.components.VehicleConfigSheet
+import com.example.ui.components.VehicleGarageSheet
 import com.example.ui.screens.DriveHudScreen
 import com.example.ui.screens.RiskMatrixScreen
 import com.example.ui.screens.TripHistoryScreen
 import com.example.ui.theme.EcoTreadTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 private const val ROUTE_DRIVE_HUD = "drive_hud"
 private const val ROUTE_TRIP_HISTORY = "trip_history"
@@ -121,26 +140,62 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
 
         setContent {
-            EcoTreadTheme {
-                AppNavigation()
-            }
+            EcoTreadRoot()
         }
     }
 }
 
 @Composable
-fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
+fun EcoTreadRoot(auth: FirebaseAuth = Firebase.auth) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefsStore = remember(context) { AppPreferencesStore(context) }
+    val prefsState by prefsStore.preferencesFlow.collectAsStateWithLifecycle(
+        initialValue = AppPreferencesState()
+    )
+
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { /* AuthStateListener updates currentUser automatically */ })
-    } else {
-        key(user.uid) {
-            MainHudScaffold(
-                currentUserId = user.uid,
-                userDisplayName = user.displayName ?: user.email ?: "Driver"
+    LaunchedEffect(user?.uid, user?.displayName, user?.email, user?.phoneNumber) {
+        if (user != null) {
+            prefsStore.upsertSavedAccount(buildSavedAccountEntry(user))
+        }
+    }
+
+    EcoTreadTheme(
+        themeMode = prefsState.themeMode,
+        accentTheme = prefsState.accentTheme
+    ) {
+        if (user == null) {
+            AuthScreen(
+                themeMode = prefsState.themeMode,
+                savedAccounts = prefsState.savedAccounts,
+                onToggleThemeMode = {
+                    val next = if (prefsState.themeMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
+                    scope.launch { prefsStore.setThemeMode(next) }
+                },
+                onAuthSuccess = { /* AuthStateListener updates currentUser automatically */ }
             )
+        } else {
+            key(user.uid) {
+                MainHudScaffold(
+                    currentUser = user,
+                    prefsState = prefsState,
+                    onSelectThemeMode = { mode ->
+                        scope.launch { prefsStore.setThemeMode(mode) }
+                    },
+                    onSelectAccentTheme = { accent ->
+                        scope.launch { prefsStore.setAccentTheme(accent) }
+                    },
+                    onSaveSelectedVehicleId = { vehicleId ->
+                        scope.launch { prefsStore.setSelectedVehicleId(vehicleId) }
+                    },
+                    onRemoveSavedAccount = { uid ->
+                        scope.launch { prefsStore.removeSavedAccount(uid) }
+                    }
+                )
+            }
         }
     }
 }
@@ -148,9 +203,14 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainHudScaffold(
-    currentUserId: String,
-    userDisplayName: String
+    currentUser: FirebaseUser,
+    prefsState: AppPreferencesState,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectAccentTheme: (HudAccentTheme) -> Unit,
+    onSaveSelectedVehicleId: (String) -> Unit,
+    onRemoveSavedAccount: (String) -> Unit
 ) {
+    val currentUserId = currentUser.uid
     val viewModel: EcoTreadViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
@@ -170,10 +230,6 @@ fun MainHudScaffold(
         }
     )
 
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
     val tripsState by viewModel.tripsState.collectAsStateWithLifecycle()
     val hazardsState by viewModel.hazardsState.collectAsStateWithLifecycle()
     val liveTelemetry by viewModel.liveTelemetry.collectAsStateWithLifecycle()
@@ -182,7 +238,23 @@ fun MainHudScaffold(
     val selectedReport by viewModel.selectedReport.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
+    LaunchedEffect(prefsState.selectedVehicleId) {
+        if (vehicleProfile.vehicleId != prefsState.selectedVehicleId) {
+            val spec = IndianVehicleCatalog.findById(prefsState.selectedVehicleId)
+            viewModel.updateVehicleProfile(
+                spec.toVehicleProfile(
+                    passengerCargoKg = vehicleProfile.passengerCargoKg,
+                    city = vehicleProfile.city,
+                    corridor = vehicleProfile.corridor,
+                    priorBrakeWearPercent = vehicleProfile.previousCumulativeBrakeWearPercent
+                )
+            )
+        }
+    }
+
     var showVehicleConfig by remember { mutableStateOf(false) }
+    var showAccountCenter by remember { mutableStateOf(false) }
+    var localSnackbar by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(snackbarMessage) {
@@ -191,9 +263,20 @@ fun MainHudScaffold(
         viewModel.consumeSnackbar()
     }
 
+    LaunchedEffect(localSnackbar) {
+        val msg = localSnackbar ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        localSnackbar = null
+    }
+
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_DRIVE_HUD
+
+    val userDisplayName = currentUser.displayName?.takeIf { it.isNotBlank() }
+        ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
+        ?: currentUser.email?.substringBefore("@")
+        ?: "Driver"
 
     fun navigateTo(route: String) {
         navController.navigate(route) {
@@ -222,14 +305,53 @@ fun MainHudScaffold(
                     actions = {
                         IconButton(
                             onClick = {
-                                signOut(credentialManager = credentialManager, scope = scope)
+                                val next = if (prefsState.themeMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
+                                onSelectThemeMode(next)
                             },
-                            modifier = Modifier.testTag("sign_out_button")
+                            modifier = Modifier.testTag("quick_theme_toggle")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = "Sign out ($userDisplayName)"
+                                imageVector = if (prefsState.themeMode == ThemeMode.LIGHT) Icons.Filled.DarkMode else Icons.Filled.LightMode,
+                                contentDescription = "Toggle dark or light theme",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .padding(end = 10.dp)
+                                .heightIn(min = 48.dp)
+                                .clickable { showAccountCenter = true }
+                                .testTag("account_center_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = userDisplayName.take(1).uppercase(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                                Text(
+                                    text = userDisplayName.take(12),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -335,13 +457,28 @@ fun MainHudScaffold(
     }
 
     if (showVehicleConfig) {
-        VehicleConfigSheet(
+        VehicleGarageSheet(
             currentProfile = vehicleProfile,
             onDismiss = { showVehicleConfig = false },
             onSave = { updated ->
                 viewModel.updateVehicleProfile(updated)
+                onSaveSelectedVehicleId(updated.vehicleId)
                 showVehicleConfig = false
             }
+        )
+    }
+
+    if (showAccountCenter) {
+        AccountCenterSheet(
+            currentUser = currentUser,
+            savedAccounts = prefsState.savedAccounts,
+            themeMode = prefsState.themeMode,
+            accentTheme = prefsState.accentTheme,
+            onSelectThemeMode = onSelectThemeMode,
+            onSelectAccentTheme = onSelectAccentTheme,
+            onRemoveSavedAccount = onRemoveSavedAccount,
+            onStatusFeedback = { msg -> localSnackbar = msg },
+            onDismiss = { showAccountCenter = false }
         )
     }
 

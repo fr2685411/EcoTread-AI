@@ -3,6 +3,7 @@ package com.example.ui.auth
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +20,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,12 +39,20 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,12 +68,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.prefs.SavedAccountEntry
+import com.example.data.prefs.ThemeMode
+import com.google.firebase.auth.PhoneAuthProvider
+import kotlinx.coroutines.delay
+
+private enum class AuthMethodTab(val label: String) {
+    GOOGLE("Google Account"),
+    MOBILE_OTP("Mobile OTP")
+}
 
 @Composable
 fun AuthScreen(
+    themeMode: ThemeMode,
+    savedAccounts: List<SavedAccountEntry>,
+    onToggleThemeMode: () -> Unit,
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -66,8 +94,24 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isAutoChecking by remember { mutableStateOf(true) }
+    var selectedTab by remember { mutableStateOf(AuthMethodTab.GOOGLE) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Mobile OTP state
+    var countryCode by remember { mutableStateOf("+91") }
+    var phoneDigits by remember { mutableStateOf("") }
+    var otpCode by remember { mutableStateOf("") }
+    var verificationId by remember { mutableStateOf<String?>(null) }
+    var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var resendCooldownSec by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(resendCooldownSec) {
+        if (resendCooldownSec > 0) {
+            delay(1000L)
+            resendCooldownSec -= 1
+        }
+    }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -81,6 +125,59 @@ fun AuthScreen(
                 isAutoChecking = false
             },
             scope = scope
+        )
+    }
+
+    fun launchGoogleSignIn() {
+        errorMessage = null
+        isSigningIn = true
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isSigningIn = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isSigningIn = false
+                errorMessage = msg
+            },
+            scope = scope,
+            onAuthCancelled = {
+                isSigningIn = false
+            }
+        )
+    }
+
+    fun triggerOtpSend(isResend: Boolean = false) {
+        val cleanedCode = countryCode.trim().let { if (it.startsWith("+")) it else "+$it" }
+        val digits = phoneDigits.filter(Char::isDigit)
+        if (digits.length < 8) {
+            errorMessage = "Enter a valid mobile number (e.g., 10 digits for +91)."
+            return
+        }
+        errorMessage = null
+        isSigningIn = true
+        sendPhoneOtp(
+            context = context,
+            phoneNumberE164 = "$cleanedCode$digits",
+            scope = scope,
+            linkToCurrentUser = false,
+            resendToken = if (isResend) resendToken else null,
+            onCodeSent = { vId, token ->
+                isSigningIn = false
+                verificationId = vId
+                resendToken = token
+                resendCooldownSec = 45
+            },
+            onAutoSignedIn = {
+                isSigningIn = false
+                onAuthSuccess()
+            },
+            onError = { msg ->
+                isSigningIn = false
+                errorMessage = msg
+            }
         )
     }
 
@@ -101,34 +198,51 @@ fun AuthScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column(
                 modifier = Modifier.widthIn(max = 560.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "EN2-37 NON-EXHAUST ENGINE",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onToggleThemeMode,
+                        modifier = Modifier.testTag("auth_theme_toggle")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "EN2-37 NON-EXHAUST MOBILITY ENGINE",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            imageVector = if (themeMode == ThemeMode.LIGHT) Icons.Filled.DarkMode else Icons.Filled.LightMode,
+                            contentDescription = "Switch dark or light theme",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -140,7 +254,7 @@ fun AuthScreen(
                 )
 
                 Text(
-                    text = "Track invisible brake & tire PM2.5/PM10 micro-particulates, verify road surface defects, and sync municipal hazard tickets.",
+                    text = "Track invisible brake & tire PM2.5/PM10 micro-particulates across Indian vehicles, inspect road defects, and sync municipal risk tickets.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -148,7 +262,7 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
+                        .height(164.dp)
                         .clip(MaterialTheme.shapes.large)
                 ) {
                     Image(
@@ -164,7 +278,7 @@ fun AuthScreen(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        MaterialTheme.colorScheme.background.copy(alpha = 0.85f)
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
                                     )
                                 )
                             )
@@ -172,52 +286,123 @@ fun AuthScreen(
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         HudMiniPill(icon = Icons.Filled.Sensors, label = "3-Axis X/Y/Z")
-                        HudMiniPill(icon = Icons.Filled.Air, label = "PM2.5 & PM10 mg")
-                        HudMiniPill(icon = Icons.Filled.Shield, label = "P1–P4 Matrix")
+                        HudMiniPill(icon = Icons.Filled.Air, label = "PM2.5 & PM10")
+                        HudMiniPill(icon = Icons.Filled.Shield, label = "48+ Indian Cars")
                     }
                 }
 
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                if (savedAccounts.isNotEmpty()) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
-                        FeatureRow(
-                            icon = Icons.Filled.Sensors,
-                            title = "Live Sensors + Jaipur Demo",
-                            subtitle = "Analyze live phone accelerometer & GPS or test the Tonk Rd–JLN Marg benchmark."
-                        )
-                        FeatureRow(
-                            icon = Icons.Filled.Air,
-                            title = "Physics-Grounded Emissions",
-                            subtitle = "Models kinetic braking dissipation, EV regen multipliers, and road dust."
-                        )
-                        FeatureRow(
-                            icon = Icons.Filled.Shield,
-                            title = "Cloud-Synced Risk Matrix",
-                            subtitle = "Securely isolate your trips and P1–P4 municipal repair tickets in Firebase."
-                        )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Recent Driver Accounts",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            savedAccounts.take(3).forEach { acct ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (acct.providerLabel.contains("Mobile") && acct.identifier.startsWith("+")) {
+                                                selectedTab = AuthMethodTab.MOBILE_OTP
+                                                val digitsOnly = acct.identifier.filter(Char::isDigit)
+                                                if (digitsOnly.length >= 10) {
+                                                    phoneDigits = digitsOnly.takeLast(10)
+                                                    countryCode = "+${digitsOnly.dropLast(10).ifBlank { "91" }}"
+                                                }
+                                            } else {
+                                                launchGoogleSignIn()
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (acct.providerLabel.contains("Mobile")) {
+                                                    Icons.Filled.PhoneAndroid
+                                                } else {
+                                                    Icons.Filled.AccountCircle
+                                                },
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = acct.displayName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "${acct.identifier} · ${acct.providerLabel}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Use",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Column(
                 modifier = Modifier.widthIn(max = 560.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AuthMethodTab.entries.forEachIndexed { index, tab ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = AuthMethodTab.entries.size
+                            ),
+                            selected = selectedTab == tab,
+                            onClick = {
+                                selectedTab = tab
+                                errorMessage = null
+                            },
+                            modifier = Modifier.testTag("auth_tab_${tab.name.lowercase()}")
+                        ) {
+                            Text(tab.label)
+                        }
+                    }
+                }
+
                 if (errorMessage != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -244,62 +429,196 @@ fun AuthScreen(
                     }
                 }
 
-                Button(
-                    onClick = {
-                        errorMessage = null
-                        isSigningIn = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isSigningIn = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isSigningIn = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isSigningIn = false
+                if (selectedTab == AuthMethodTab.GOOGLE) {
+                    Button(
+                        onClick = { launchGoogleSignIn() },
+                        enabled = !isSigningIn && !isAutoChecking,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .testTag("google_sign_in_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        if (isSigningIn || isAutoChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.5.dp
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = if (isAutoChecking) "Checking session..." else "Signing in...",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.sign_in_google),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "One-tap Google sign-in unlocks Gemini telemetry inference & multi-device Firebase sync.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhoneAndroid,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = if (verificationId == null) "Sign in via Mobile Number" else "Enter 6-Digit SMS OTP",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
-                        )
-                    },
-                    enabled = !isSigningIn && !isAutoChecking,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("google_sign_in_button"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    if (isSigningIn || isAutoChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (isAutoChecking) "Checking session..." else "Signing in...",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.sign_in_google),
-                            style = MaterialTheme.typography.titleMedium
-                        )
+
+                            if (verificationId == null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = countryCode,
+                                        onValueChange = { input ->
+                                            countryCode = input.filter { it.isDigit() || it == '+' }.take(5)
+                                        },
+                                        label = { Text("Code") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        modifier = Modifier.width(88.dp)
+                                    )
+                                    OutlinedTextField(
+                                        value = phoneDigits,
+                                        onValueChange = { phoneDigits = it.filter(Char::isDigit).take(12) },
+                                        label = { Text("10-digit Mobile Number") },
+                                        placeholder = { Text("9876543210") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("phone_number_input")
+                                    )
+                                }
+
+                                Button(
+                                    onClick = { triggerOtpSend(isResend = false) },
+                                    enabled = !isSigningIn && phoneDigits.length >= 8,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("send_otp_button")
+                                ) {
+                                    if (isSigningIn) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text("Sending OTP...")
+                                    } else {
+                                        Icon(Icons.Filled.Sms, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Send OTP")
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "OTP sent to $countryCode$phoneDigits",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                OutlinedTextField(
+                                    value = otpCode,
+                                    onValueChange = { otpCode = it.filter(Char::isDigit).take(6) },
+                                    label = { Text("6-Digit OTP") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("otp_code_input")
+                                )
+
+                                Button(
+                                    onClick = {
+                                        val vId = verificationId ?: return@Button
+                                        if (otpCode.length < 6) {
+                                            errorMessage = "Enter the complete 6-digit OTP."
+                                            return@Button
+                                        }
+                                        errorMessage = null
+                                        isSigningIn = true
+                                        verifyPhoneOtp(
+                                            verificationId = vId,
+                                            smsCode = otpCode,
+                                            scope = scope,
+                                            linkToCurrentUser = false,
+                                            onSuccess = {
+                                                isSigningIn = false
+                                                onAuthSuccess()
+                                            },
+                                            onError = { msg ->
+                                                isSigningIn = false
+                                                errorMessage = msg
+                                            }
+                                        )
+                                    },
+                                    enabled = !isSigningIn && otpCode.length == 6,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("verify_otp_button")
+                                ) {
+                                    Text(if (isSigningIn) "Verifying..." else "Verify & Sign In")
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            verificationId = null
+                                            otpCode = ""
+                                            errorMessage = null
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Change Number")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { triggerOtpSend(isResend = true) },
+                                        enabled = resendCooldownSec == 0 && !isSigningIn,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text(
+                                            if (resendCooldownSec > 0) "Resend (${resendCooldownSec}s)"
+                                            else "Resend OTP"
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-
-                Text(
-                    text = "Sign in with your Google account to access Gemini telemetry analysis and encrypted cloud trip logs.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
@@ -327,44 +646,6 @@ private fun HudMiniPill(icon: ImageVector, label: String) {
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun FeatureRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String
-) {
-    Row(
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = MaterialTheme.shapes.small
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .padding(8.dp)
-                    .size(20.dp)
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

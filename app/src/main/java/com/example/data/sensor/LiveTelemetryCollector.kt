@@ -8,7 +8,6 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
 import android.os.Looper
-import com.example.data.model.PowertrainType
 import com.example.data.model.TelemetryEvent
 import com.example.data.model.TripTelemetryPayload
 import com.example.data.model.VehicleProfile
@@ -25,7 +24,13 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
+
+data class TelemetrySamplePoint(
+    val xMs2: Float,
+    val yMs2: Float,
+    val zMs2: Float,
+    val timestampMs: Long
+)
 
 data class LiveTelemetryState(
     val isRecording: Boolean = false,
@@ -39,6 +44,7 @@ data class LiveTelemetryState(
     val distanceKm: Double = 0.0,
     val elapsedSeconds: Long = 0L,
     val capturedEvents: List<TelemetryEvent> = emptyList(),
+    val waveformHistory: List<TelemetrySamplePoint> = emptyList(),
     val sensorSourceLabel: String = "Standby",
     val peakShockZMs2: Double = 0.0,
     val peakBrakingYMs2: Double = 0.0
@@ -61,6 +67,7 @@ class LiveTelemetryCollector(context: Context) {
 
     private var recordingStartMs = 0L
     private var lastEventCaptureMs = 0L
+    private var lastWaveSampleMs = 0L
     private var previousSpeedKmh = 0.0
     private var lastLocation: Location? = null
     private var eventCounter = 0
@@ -98,6 +105,11 @@ class LiveTelemetryCollector(context: Context) {
             val nowMs = System.currentTimeMillis()
             val elapsedSec = if (recordingStartMs > 0L) (nowMs - recordingStartMs) / 1000L else 0L
 
+            val appendWavePoint = nowMs - lastWaveSampleMs >= 120L
+            if (appendWavePoint) {
+                lastWaveSampleMs = nowMs
+            }
+
             _state.update { current ->
                 val isSignificant = abs(y) >= 2.0 || abs(x) >= 1.8 || abs(z) >= 2.5
                 val canCapture = current.isRecording &&
@@ -129,12 +141,24 @@ class LiveTelemetryCollector(context: Context) {
                     current.capturedEvents
                 }
 
+                val updatedWave = if (appendWavePoint) {
+                    (current.waveformHistory + TelemetrySamplePoint(
+                        xMs2 = x.toFloat(),
+                        yMs2 = y.toFloat(),
+                        zMs2 = z.toFloat(),
+                        timestampMs = nowMs
+                    )).takeLast(44)
+                } else {
+                    current.waveformHistory
+                }
+
                 current.copy(
                     lateralXMs2 = x,
                     longitudinalYMs2 = y,
                     verticalZMs2 = z,
                     elapsedSeconds = elapsedSec,
                     capturedEvents = updatedEvents,
+                    waveformHistory = updatedWave,
                     peakShockZMs2 = max(current.peakShockZMs2, abs(z)),
                     peakBrakingYMs2 = if (y < current.peakBrakingYMs2) y else current.peakBrakingYMs2
                 )
@@ -178,6 +202,7 @@ class LiveTelemetryCollector(context: Context) {
         gravityInitialized = false
         recordingStartMs = System.currentTimeMillis()
         lastEventCaptureMs = 0L
+        lastWaveSampleMs = 0L
         previousSpeedKmh = 0.0
         lastLocation = null
         eventCounter = 0
@@ -246,7 +271,10 @@ class LiveTelemetryCollector(context: Context) {
             estimatedMassKg = profile.estimatedMassKg,
             previousCumulativeBrakeWearPercent = profile.previousCumulativeBrakeWearPercent,
             telemetryEvents = events,
-            demoMode = false
+            demoMode = false,
+            engineSpec = profile.engineSpec,
+            powerLabel = profile.powerLabel,
+            torqueNm = profile.torqueNm
         )
     }
 

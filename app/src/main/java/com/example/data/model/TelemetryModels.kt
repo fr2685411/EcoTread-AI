@@ -36,12 +36,18 @@ enum class HazardStatus(val label: String) {
 }
 
 data class VehicleProfile(
+    val vehicleId: String = "tata_nexon_petrol",
     val city: String = "Jaipur, Rajasthan",
     val corridor: String = "Live Urban Corridor",
-    val vehicleClass: String = "Mid-Size SUV",
+    val vehicleClass: String = "Tata Nexon Fearless 1.2L Turbo",
     val powertrain: PowertrainType = PowertrainType.ICE_PETROL,
-    val estimatedMassKg: Int = 1620,
-    val previousCumulativeBrakeWearPercent: Double = 68.5
+    val kerbWeightKg: Int = 1285,
+    val passengerCargoKg: Int = 120,
+    val estimatedMassKg: Int = 1405,
+    val engineSpec: String = "1199 cc Turbocharged Revotron",
+    val powerLabel: String = "118 bhp @ 5500 rpm",
+    val torqueNm: Int = 170,
+    val previousCumulativeBrakeWearPercent: Double = 42.0
 )
 
 data class TelemetryEvent(
@@ -77,7 +83,10 @@ data class TripTelemetryPayload(
     val estimatedMassKg: Int,
     val previousCumulativeBrakeWearPercent: Double,
     val telemetryEvents: List<TelemetryEvent>,
-    val demoMode: Boolean
+    val demoMode: Boolean,
+    val engineSpec: String = "",
+    val powerLabel: String = "",
+    val torqueNm: Int = 0
 ) {
     fun toPromptJson(): String {
         val metadata = JSONObject().apply {
@@ -87,6 +96,9 @@ data class TripTelemetryPayload(
             put("vehicle_class", vehicleClass)
             put("powertrain", powertrain.apiValue)
             put("estimated_mass_kg", estimatedMassKg)
+            if (engineSpec.isNotBlank()) put("engine_or_battery", engineSpec)
+            if (powerLabel.isNotBlank()) put("power_output", powerLabel)
+            if (torqueNm > 0) put("torque_nm", torqueNm)
             put("previous_cumulative_brake_wear_percent", previousCumulativeBrakeWearPercent)
         }
         val eventsArray = JSONArray().apply {
@@ -110,6 +122,9 @@ object JaipurDemoPreset {
             estimatedMassKg = profile.estimatedMassKg,
             previousCumulativeBrakeWearPercent = profile.previousCumulativeBrakeWearPercent,
             demoMode = true,
+            engineSpec = profile.engineSpec,
+            powerLabel = profile.powerLabel,
+            torqueNm = profile.torqueNm,
             telemetryEvents = listOf(
                 TelemetryEvent(
                     eventId = "EVT-01",

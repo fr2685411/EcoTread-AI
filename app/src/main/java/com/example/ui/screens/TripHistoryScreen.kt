@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.TripRecord
 import com.example.ui.CloudFeedState
+import com.example.ui.components.EmissionsTrendBarChart
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -145,6 +146,13 @@ fun TripHistoryScreen(
                             }
                         }
 
+                        item {
+                            EmissionsTrendBarChart(
+                                trips = trips,
+                                onInspectTrip = { trip -> onOpenTrip(trip, hazards) }
+                            )
+                        }
+
                         items(trips, key = { it.id }) { trip ->
                             val timestampLabel = trip.createdAt?.toDate()?.let { dateFormatter.format(it) } ?: "Syncing..."
                             Card(
@@ -202,7 +210,7 @@ fun TripHistoryScreen(
                                     )
 
                                     Text(
-                                        text = "${trip.city} · ${String.format("%.1f km", trip.distanceKm)} · ${trip.powertrain}",
+                                        text = "${trip.vehicleClass} · ${String.format("%.1f km", trip.distanceKm)} · ${trip.powertrain}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

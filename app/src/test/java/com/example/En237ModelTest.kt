@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.model.HazardStatus
+import com.example.data.model.IndianVehicleCatalog
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.PowertrainType
 import com.example.data.model.TripRecord
@@ -25,6 +26,25 @@ class En237ModelTest {
         assertEquals(-4.8, payload.telemetryEvents[0].longitudinalYMs2, 0.001)
         assertEquals(6.7, payload.telemetryEvents[0].verticalZMs2, 0.001)
         assertEquals(0.0, payload.telemetryEvents[2].speedBeforeKmh, 0.001)
+    }
+
+    @Test
+    fun `indian vehicle catalog has broad authentic coverage and valid mass math`() {
+        val catalog = IndianVehicleCatalog.vehicles
+        assertTrue("Expected at least 40 Indian vehicles", catalog.size >= 40)
+        assertEquals(catalog.size, catalog.map { it.id }.distinct().size)
+
+        catalog.forEach { spec ->
+            assertTrue("${spec.id} weight must be positive", spec.kerbWeightKg > 80)
+            assertTrue("${spec.id} torque must be positive", spec.torqueNm > 10)
+            assertTrue("${spec.id} engine spec blank", spec.engineOrBatterySpec.isNotBlank())
+        }
+
+        val nexonEv = IndianVehicleCatalog.findById("tata_nexon_ev")
+        val profile = nexonEv.toVehicleProfile(passengerCargoKg = 150)
+        assertEquals(PowertrainType.EV, profile.powertrain)
+        assertEquals(nexonEv.kerbWeightKg + 150, profile.estimatedMassKg)
+        assertEquals(nexonEv.engineOrBatterySpec, profile.engineSpec)
     }
 
     @Test

@@ -44,6 +44,7 @@ import com.example.data.model.HazardStatus
 import com.example.data.model.MunicipalHazardRecord
 import com.example.ui.CloudFeedState
 import com.example.ui.components.PriorityBadge
+import com.example.ui.components.RiskDistributionChart
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -101,6 +102,16 @@ fun RiskMatrixScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (allHazards.isNotEmpty()) {
+                        item {
+                            RiskDistributionChart(
+                                hazards = allHazards,
+                                selectedFilter = selectedFilter,
+                                onSelectFilter = { selectedFilter = it }
+                            )
+                        }
+                    }
+
                     item {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
