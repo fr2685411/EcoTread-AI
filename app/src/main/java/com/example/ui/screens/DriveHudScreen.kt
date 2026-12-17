@@ -5,6 +5,18 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Bolt
@@ -37,9 +50,11 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -49,21 +64,27 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,6 +95,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -91,6 +113,11 @@ import com.example.ui.ServerSyncState
 import com.example.ui.components.AxisTelemetryBar
 import com.example.ui.components.LiveWaveformChart
 import java.util.Locale
+
+private enum class DriveModeTab(val label: String) {
+    LIVE_DRIVE("Live Drive"),
+    JAIPUR_DEMO("Jaipur Demo")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -112,7 +139,18 @@ fun DriveHudScreen(
     onDismissError: () -> Unit
 ) {
     val context = LocalContext.current
+    var selectedDriveMode by remember { mutableStateOf(DriveModeTab.LIVE_DRIVE) }
+    var showDiagnostics by remember { mutableStateOf(false) }
     var showDemoEventsPreview by remember { mutableStateOf(false) }
+    var showWearDetails by remember { mutableStateOf(false) }
+    var showQuickGuide by remember { mutableStateOf(false) }
+
+    LaunchedEffect(liveTelemetry.isRecording) {
+        if (liveTelemetry.isRecording) {
+            selectedDriveMode = DriveModeTab.LIVE_DRIVE
+            showDiagnostics = true
+        }
+    }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -129,6 +167,15 @@ fun DriveHudScreen(
     }
 
     val isAnalyzing = analysisState is AnalysisUiState.Analyzing
+    val livePulse by rememberInfiniteTransition(label = "HudPulse").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (liveTelemetry.isRecording) 600 else 1300),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "HudPulseAlpha"
+    )
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -139,22 +186,401 @@ fun DriveHudScreen(
                 .widthIn(max = 640.dp)
                 .fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Firebase Database & Server Sync Status Card
+            // 1. Compact Sync Status Strip
             item {
                 ServerSyncStatusCard(
                     state = serverSyncState,
+                    pulseAlpha = livePulse,
                     onRetryCloudSync = onRetryCloudSync,
                     onOpenAccountSync = onOpenAccountSync
                 )
             }
 
-            // Active Indian Vehicle & Garage Selector Card
+            // 2. Hero Interactive Drive & Demo Cockpit (Primary Workspace Above the Fold)
+            item {
+                val demoPreview = remember(vehicleProfile) { JaipurDemoPreset.create(vehicleProfile) }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(
+                        1.5.dp,
+                        if (liveTelemetry.isRecording) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier.animateContentSize()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(114.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_hud_hero_1797504948461),
+                                contentDescription = "Live telemetry HUD banner",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.36f)
+                                            )
+                                        )
+                                    )
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .alpha(livePulse)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (liveTelemetry.isRecording) MaterialTheme.colorScheme.error
+                                                    else MaterialTheme.colorScheme.primary
+                                                )
+                                        )
+                                        Text(
+                                            text = if (liveTelemetry.isRecording) "LIVE RECORDING" else "TELEMETRY READY",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (liveTelemetry.isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.Bottom) {
+                                        Text(
+                                            text = String.format(Locale.US, "%.0f", liveTelemetry.speedKmh),
+                                            style = MaterialTheme.typography.displayLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = " km/h",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(bottom = 8.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalAlignment = Alignment.End
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.GpsFixed,
+                                                contentDescription = null,
+                                                tint = if (liveTelemetry.hasGpsFix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "${liveTelemetry.capturedEvents.size} events",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        Text(
+                                            text = String.format(Locale.US, "%.2f km · %ds", liveTelemetry.distanceKm, liveTelemetry.elapsedSeconds),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Clear Mode Switcher: Live Drive vs Jaipur Demo
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            DriveModeTab.entries.forEachIndexed { idx, tab ->
+                                SegmentedButton(
+                                    selected = selectedDriveMode == tab,
+                                    onClick = { if (!liveTelemetry.isRecording) selectedDriveMode = tab },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = DriveModeTab.entries.size),
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (tab == DriveModeTab.LIVE_DRIVE) Icons.Filled.Sensors else Icons.Filled.Science,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        if (selectedDriveMode == DriveModeTab.LIVE_DRIVE) {
+                            Text(
+                                text = if (liveTelemetry.isRecording) {
+                                    "Recording 3-axis braking, cornering & pothole jolts. Tap Stop & Analyze when done."
+                                } else {
+                                    "Record real driving telemetry with GPS & phone sensors, or test indoors using Walk & Stop."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Button(
+                                onClick = {
+                                    if (liveTelemetry.isRecording) {
+                                        onStopAndAnalyzeTrip()
+                                    } else if (hasLocationPermission()) {
+                                        onStartLiveTrip(true)
+                                    } else {
+                                        locationPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    }
+                                },
+                                enabled = !isAnalyzing,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (liveTelemetry.isRecording) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("live_trip_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (liveTelemetry.isRecording) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (liveTelemetry.isRecording) R.string.stop_analyze_trip else R.string.start_live_trip
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+
+                            if (!liveTelemetry.isRecording) {
+                                FilledTonalButton(
+                                    onClick = onStartWalkAndStopTest,
+                                    enabled = !isAnalyzing,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("walk_and_stop_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.DirectionsWalk, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Walk & Stop Indoor Test (3-Axis)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Replay 4 calibrated Jaipur events (Tonk Road → JLN Marg · 8.4 km) through Gemini EN2-37 AI without driving.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Button(
+                                onClick = onRunJaipurDemo,
+                                enabled = !liveTelemetry.isRecording && !isAnalyzing,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("run_jaipur_demo_button")
+                            ) {
+                                Icon(Icons.Filled.Science, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.run_jaipur_demo),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+
+                            TextButton(
+                                onClick = { showDemoEventsPreview = !showDemoEventsPreview },
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text(if (showDemoEventsPreview) "Hide 4 Benchmark Events" else "Preview 4 Benchmark Events")
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = if (showDemoEventsPreview) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = null
+                                )
+                            }
+
+                            AnimatedVisibility(visible = showDemoEventsPreview) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    demoPreview.telemetryEvents.forEach { evt ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            shape = MaterialTheme.shapes.small
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${evt.eventId} · ${evt.areaHint}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = String.format(
+                                                        Locale.US,
+                                                        "%.0f→%.0f km/h · X:%+.1f Y:%+.1f Z:%.1f m/s²",
+                                                        evt.speedBeforeKmh,
+                                                        evt.speedAfterKmh,
+                                                        evt.lateralXMs2,
+                                                        evt.longitudinalYMs2,
+                                                        evt.verticalZMs2
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.tertiary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // Interactive Expandable 3-Axis Oscilloscope & Force Diagnostics
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { showDiagnostics = !showDiagnostics }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Live 3-Axis Waveform & Forces",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "Peak Z: %.1f · Brake Y: %.1f m/s²",
+                                        liveTelemetry.peakShockZMs2,
+                                        liveTelemetry.peakBrakingYMs2
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showDiagnostics) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (showDiagnostics) "Collapse diagnostics" else "Expand diagnostics",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = showDiagnostics,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                LiveWaveformChart(
+                                    samples = liveTelemetry.waveformHistory,
+                                    isLiveRecording = liveTelemetry.isRecording
+                                )
+
+                                AxisTelemetryBar(
+                                    axisLabel = "X-Axis",
+                                    axisMeaning = "Lateral Cornering",
+                                    valueMs2 = liveTelemetry.lateralXMs2,
+                                    highlightThresholdMs2 = 2.0
+                                )
+                                AxisTelemetryBar(
+                                    axisLabel = "Y-Axis",
+                                    axisMeaning = "Longitudinal Braking",
+                                    valueMs2 = liveTelemetry.longitudinalYMs2,
+                                    highlightThresholdMs2 = 2.5
+                                )
+                                AxisTelemetryBar(
+                                    axisLabel = "Z-Axis",
+                                    axisMeaning = "Vertical Road Jolt",
+                                    valueMs2 = liveTelemetry.verticalZMs2,
+                                    highlightThresholdMs2 = 3.5
+                                )
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Source: ${liveTelemetry.sensorSourceLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (liveTelemetry.filteredParkedShakesCount > 0) {
+                                        Text(
+                                            text = "Filtered ${liveTelemetry.filteredParkedShakesCount} parked shakes",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Active Vehicle & Garage Selector Card
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.clickable(enabled = !liveTelemetry.isRecording && !isAnalyzing) {
                         onOpenVehicleConfig()
                     }
@@ -223,148 +649,7 @@ fun DriveHudScreen(
                 }
             }
 
-            // Approaching Road Hazard Advisory Banner (Live GPS vs Hazards & Sharp Turns)
-            approachingAdvisory?.let { advisory ->
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (advisory.isCritical) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                            }
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.WarningAmber,
-                                    contentDescription = "Approaching hazard warning",
-                                    tint = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
-                                )
-                                Text(
-                                    text = advisory.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (advisory.isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Text(
-                                text = advisory.subtitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Surface(
-                                color = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
-                                shape = MaterialTheme.shapes.extraSmall
-                            ) {
-                                Text(
-                                    text = advisory.severityBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (advisory.isCritical) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Predictive Cumulative Component Wear Advisor
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (cumulativeWear.inspectionAlertActive) {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        }
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (cumulativeWear.inspectionAlertActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val tripUnit = if (cumulativeWear.loggedTripsCount == 1) "trip" else "trips"
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Build,
-                                    contentDescription = null,
-                                    tint = if (cumulativeWear.inspectionAlertActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Cumulative Pad & Tire Health",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Text(
-                                text = String.format(
-                                    Locale.US,
-                                    "%d %s · %.0f kJ",
-                                    cumulativeWear.loggedTripsCount,
-                                    tripUnit,
-                                    cumulativeWear.totalDissipatedEnergyKj
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                softWrap = false
-                            )
-                        }
-
-                        CumulativeWearRow(
-                            label = "Brake Pads",
-                            percent = cumulativeWear.currentBrakeWearPercent,
-                            addedPercent = cumulativeWear.addedBrakeWearPercent,
-                            isAlert = cumulativeWear.currentBrakeWearPercent >= 75.0
-                        )
-                        CumulativeWearRow(
-                            label = "Tire Tread Stress",
-                            percent = cumulativeWear.currentTireWearPercent,
-                            addedPercent = cumulativeWear.addedTireWearPercent,
-                            isAlert = cumulativeWear.currentTireWearPercent >= 70.0
-                        )
-
-                        if (cumulativeWear.inspectionAlertActive) {
-                            Text(
-                                text = "Inspection threshold reached: book a checkup at a certified service center.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Streaming / Error Analysis Status Card
+            // 4. Streaming / Error Analysis Status Card
             if (analysisState is AnalysisUiState.Analyzing) {
                 item {
                     Card(
@@ -483,310 +768,245 @@ fun DriveHudScreen(
                 }
             }
 
-            // Live Sensor HUD Cockpit Card with Interactive Waveform Oscilloscope
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    border = BorderStroke(
-                        1.dp,
-                        if (liveTelemetry.isRecording) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+            // 4. Approaching Road Hazard Advisory Banner
+            approachingAdvisory?.let { advisory ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (advisory.isCritical) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            }
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                        )
                     ) {
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(112.dp)
-                                .clip(MaterialTheme.shapes.medium)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_hud_hero_1797504948461),
-                                contentDescription = "Live telemetry HUD banner",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            colors = listOf(
-                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)
-                                            )
-                                        )
-                                    )
-                            )
                             Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text(
-                                        text = if (liveTelemetry.isRecording) "LIVE TELEMETRY ACTIVE" else "LIVE SENSOR COCKPIT",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (liveTelemetry.isRecording) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(verticalAlignment = Alignment.Bottom) {
-                                        Text(
-                                            text = String.format("%.0f", liveTelemetry.speedKmh),
-                                            style = MaterialTheme.typography.displayLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = " km/h",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(bottom = 8.dp)
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-                                    shape = MaterialTheme.shapes.small,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalAlignment = Alignment.End
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.GpsFixed,
-                                                contentDescription = null,
-                                                tint = if (liveTelemetry.hasGpsFix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = "${liveTelemetry.capturedEvents.size} events",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                        Text(
-                                            text = String.format("%.2f km · %ds", liveTelemetry.distanceKm, liveTelemetry.elapsedSeconds),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.WarningAmber,
+                                    contentDescription = "Approaching hazard warning",
+                                    tint = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.alpha(if (advisory.isCritical) livePulse else 1f)
+                                )
+                                Text(
+                                    text = advisory.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (advisory.isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
-                        }
-
-                        LiveWaveformChart(
-                            samples = liveTelemetry.waveformHistory,
-                            isLiveRecording = liveTelemetry.isRecording
-                        )
-
-                        AxisTelemetryBar(
-                            axisLabel = "X-Axis",
-                            axisMeaning = "Lateral Cornering",
-                            valueMs2 = liveTelemetry.lateralXMs2,
-                            highlightThresholdMs2 = 2.0
-                        )
-                        AxisTelemetryBar(
-                            axisLabel = "Y-Axis",
-                            axisMeaning = "Longitudinal Braking",
-                            valueMs2 = liveTelemetry.longitudinalYMs2,
-                            highlightThresholdMs2 = 2.5
-                        )
-                        AxisTelemetryBar(
-                            axisLabel = "Z-Axis",
-                            axisMeaning = "Vertical Road Jolt",
-                            valueMs2 = liveTelemetry.verticalZMs2,
-                            highlightThresholdMs2 = 3.5
-                        )
-
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
                             Text(
-                                text = "Source: ${liveTelemetry.sensorSourceLabel}",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = advisory.subtitle,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text(
-                                text = if (liveTelemetry.filteredParkedShakesCount > 0) {
-                                    "Filtered ${liveTelemetry.filteredParkedShakesCount} parked shakes"
-                                } else {
-                                    String.format(Locale.US, "Peak Z: %.1f · Brake Y: %.1f", liveTelemetry.peakShockZMs2, liveTelemetry.peakBrakingYMs2)
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                if (liveTelemetry.isRecording) {
-                                    onStopAndAnalyzeTrip()
-                                } else if (hasLocationPermission()) {
-                                    onStartLiveTrip(true)
-                                } else {
-                                    locationPermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                        )
-                                    )
-                                }
-                            },
-                            enabled = !isAnalyzing,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (liveTelemetry.isRecording) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("live_trip_button")
-                        ) {
-                            Icon(
-                                imageVector = if (liveTelemetry.isRecording) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                contentDescription = null
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(
-                                    if (liveTelemetry.isRecording) R.string.stop_analyze_trip else R.string.start_live_trip
-                                ),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-
-                        if (!liveTelemetry.isRecording) {
-                            FilledTonalButton(
-                                onClick = onStartWalkAndStopTest,
-                                enabled = !isAnalyzing,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("walk_and_stop_button")
+                            Surface(
+                                color = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                shape = MaterialTheme.shapes.extraSmall
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.DirectionsWalk, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Walk & Stop Venue Test Mode (Indoor 3-Axis)")
+                                Text(
+                                    text = advisory.severityBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (advisory.isCritical) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // One-Tap Jaipur Demo Benchmark Card
+            // 5. Interactive Cumulative Component Wear Advisor
             item {
-                val demoPreview = remember(vehicleProfile) { JaipurDemoPreset.create(vehicleProfile) }
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (cumulativeWear.inspectionAlertActive) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        }
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (cumulativeWear.inspectionAlertActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .animateContentSize()
+                        .clickable { showWearDetails = !showWearDetails }
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        val tripUnit = if (cumulativeWear.loggedTripsCount == 1) "trip" else "trips"
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Science,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary
-                            )
-                            Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Build,
+                                    contentDescription = null,
+                                    tint = if (cumulativeWear.inspectionAlertActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Text(
-                                    text = "Jaipur Commute Benchmark (EN2-37)",
-                                    style = MaterialTheme.typography.titleLarge,
+                                    text = "Cumulative Pad & Tire Health",
+                                    style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                shape = CircleShape
+                            ) {
                                 Text(
-                                    text = "Tonk Road → JLN Marg via Malviya Nagar · 8.4 km · ${vehicleProfile.vehicleClass}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = String.format(
+                                        Locale.US,
+                                        "%d %s · %.0f kJ",
+                                        cumulativeWear.loggedTripsCount,
+                                        tripUnit,
+                                        cumulativeWear.totalDissipatedEnergyKj
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
 
-                        TextButton(
-                            onClick = { showDemoEventsPreview = !showDemoEventsPreview },
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Text(if (showDemoEventsPreview) "Hide Telemetry Events" else "Inspect 4 Benchmark Events")
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = if (showDemoEventsPreview) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                contentDescription = null
-                            )
-                        }
+                        CumulativeWearRow(
+                            label = "Brake Pads",
+                            percent = cumulativeWear.currentBrakeWearPercent,
+                            addedPercent = cumulativeWear.addedBrakeWearPercent,
+                            isAlert = cumulativeWear.currentBrakeWearPercent >= 75.0
+                        )
+                        CumulativeWearRow(
+                            label = "Tire Tread Stress",
+                            percent = cumulativeWear.currentTireWearPercent,
+                            addedPercent = cumulativeWear.addedTireWearPercent,
+                            isAlert = cumulativeWear.currentTireWearPercent >= 70.0
+                        )
 
-                        AnimatedVisibility(visible = showDemoEventsPreview) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                demoPreview.telemetryEvents.forEach { evt ->
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = MaterialTheme.shapes.small
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = "${evt.eventId} · ${evt.areaHint}",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = String.format(
-                                                    "%.0f→%.0f km/h · X:%+.1f Y:%+.1f Z:%.1f m/s²",
-                                                    evt.speedBeforeKmh,
-                                                    evt.speedAfterKmh,
-                                                    evt.lateralXMs2,
-                                                    evt.longitudinalYMs2,
-                                                    evt.verticalZMs2
-                                                ),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.tertiary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onRunJaipurDemo,
-                            enabled = !liveTelemetry.isRecording && !isAnalyzing,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("run_jaipur_demo_button")
-                        ) {
+                        if (cumulativeWear.inspectionAlertActive) {
                             Text(
-                                text = stringResource(R.string.run_jaipur_demo),
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "Inspection threshold reached: book a checkup at a certified service center.",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
+                        } else if (showWearDetails) {
+                            Text(
+                                text = stringResource(R.string.safety_disclaimer),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 6. Collapsible Easy-to-Understand Quick Guide
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .animateContentSize()
+                        .clickable { showQuickGuide = !showQuickGuide }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "How EcoTread Works (3 Steps)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showQuickGuide) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AnimatedVisibility(visible = showQuickGuide) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                QuickStepRow("1", "Pick your vehicle in Garage, then start Live Drive or run Jaipur Demo.")
+                                QuickStepRow("2", "Gemini AI estimates brake/tire PM2.5 & PM10 plus component wear.")
+                                QuickStepRow("3", "Explore OpenStreetMap hazards in Live Map, Trips, and Matrix tabs.")
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickStepRow(stepNumber: String, summary: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = CircleShape,
+            modifier = Modifier.size(20.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = stepNumber,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
@@ -798,6 +1018,11 @@ private fun CumulativeWearRow(
     addedPercent: Double,
     isAlert: Boolean
 ) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = (percent / 100.0).toFloat().coerceIn(0.02f, 1f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 240f),
+        label = "WearProgress"
+    )
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -817,10 +1042,11 @@ private fun CumulativeWearRow(
             )
         }
         LinearProgressIndicator(
-            progress = { (percent / 100.0).toFloat().coerceIn(0.02f, 1f) },
+            progress = { animatedProgress },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp),
+                .height(6.dp)
+                .clip(CircleShape),
             color = if (isAlert) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
         )
@@ -830,9 +1056,69 @@ private fun CumulativeWearRow(
 @Composable
 private fun ServerSyncStatusCard(
     state: ServerSyncState,
+    pulseAlpha: Float,
     onRetryCloudSync: () -> Unit,
     onOpenAccountSync: () -> Unit
 ) {
+    if (state is ServerSyncState.CloudSynced && state.pendingRetryCount == 0) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenAccountSync)
+                .testTag("server_sync_status_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .alpha(pulseAlpha)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    Text(
+                        text = if (state.profileSynced) {
+                            "Cloud Synced · ${state.tripsCount} trip(s)"
+                        } else {
+                            "Cloud Connected · ${state.tripsCount} trip(s)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onRetryCloudSync,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("retry_cloud_sync_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Sync now with Firebase server",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val containerColor = when (state) {
         is ServerSyncState.CloudError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f)
         is ServerSyncState.LocalGuestOnly -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
@@ -908,12 +1194,7 @@ private fun ServerSyncStatusCard(
                             Text(
                                 text = when (state) {
                                     is ServerSyncState.Syncing -> "Syncing with Firebase Server..."
-                                    is ServerSyncState.CloudSynced ->
-                                        if (state.profileSynced) {
-                                            "Cloud Connected · Profile & ${state.tripsCount} trip(s) saved"
-                                        } else {
-                                            "Cloud Connected · ${state.tripsCount} trip(s) loaded"
-                                        }
+                                    is ServerSyncState.CloudSynced -> "Cloud Sync Pending (${state.pendingRetryCount})"
                                     is ServerSyncState.LocalGuestOnly -> "Guest Mode (Local-Only)"
                                     is ServerSyncState.CloudError -> "Server Sync Attention Required"
                                 },
@@ -926,12 +1207,7 @@ private fun ServerSyncStatusCard(
                             )
                             val subtitle = when (state) {
                                 is ServerSyncState.Syncing -> "Updating user profile, garage specs & trip history"
-                                is ServerSyncState.CloudSynced ->
-                                    if (state.pendingRetryCount > 0) {
-                                        "${state.pendingRetryCount} trip(s) queued for retry"
-                                    } else {
-                                        "Profile, garage & telemetry automatically synced"
-                                    }
+                                is ServerSyncState.CloudSynced -> "${state.pendingRetryCount} trip(s) queued for retry"
                                 is ServerSyncState.LocalGuestOnly ->
                                     if (state.localTripsCount > 0) {
                                         "Not saved to server · ${state.localTripsCount} local trip(s) ready to migrate"
@@ -953,12 +1229,6 @@ private fun ServerSyncStatusCard(
                     }
 
                     if (!isCompactWidth) {
-                        ServerSyncInlineAction(
-                            state = state,
-                            onRetryCloudSync = onRetryCloudSync,
-                            onOpenAccountSync = onOpenAccountSync
-                        )
-                    } else if (state is ServerSyncState.CloudSynced && state.pendingRetryCount == 0) {
                         ServerSyncInlineAction(
                             state = state,
                             onRetryCloudSync = onRetryCloudSync,
@@ -1041,17 +1311,6 @@ private fun ServerSyncInlineAction(
                     Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Retry (${state.pendingRetryCount})", maxLines = 1, softWrap = false)
-                }
-            } else {
-                IconButton(
-                    onClick = onRetryCloudSync,
-                    modifier = Modifier.testTag("retry_cloud_sync_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Sync now with Firebase server",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
         }

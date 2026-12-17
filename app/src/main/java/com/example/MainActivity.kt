@@ -5,6 +5,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,9 +65,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -95,6 +105,7 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.authStateFlow
 import com.example.ui.auth.buildSavedAccountEntry
 import com.example.ui.components.AccountCenterSheet
+import com.example.ui.components.AppOpeningSplash
 import com.example.ui.components.TripReportModalSheet
 import com.example.ui.components.VehicleGarageSheet
 import com.example.ui.screens.DriveHudScreen
@@ -216,56 +227,64 @@ fun EcoTreadRoot(
         themeMode = prefsState.themeMode,
         accentTheme = prefsState.accentTheme
     ) {
-        if (user == null && !prefsState.isGuestMode) {
-            AuthScreen(
-                themeMode = prefsState.themeMode,
-                accentTheme = prefsState.accentTheme,
-                savedAccounts = prefsState.savedAccounts,
-                onToggleThemeMode = {
-                    val modes = ThemeMode.entries
-                    val next = modes[(modes.indexOf(prefsState.themeMode) + 1) % modes.size]
-                    scope.launch { prefsStore.setThemeMode(next) }
-                },
-                onSelectAccentTheme = { accent ->
-                    scope.launch { prefsStore.setAccentTheme(accent) }
-                },
-                onContinueAsGuest = {
-                    scope.launch { prefsStore.setGuestMode(true) }
-                },
-                onAuthSuccess = { /* AuthStateListener updates currentUser automatically */ }
-            )
-        } else {
-            val sessionKey = user?.uid ?: "guest_local"
-            key(sessionKey) {
-                MainHudScaffold(
-                    currentUser = user,
-                    prefsStore = prefsStore,
-                    prefsState = prefsState,
-                    pendingDeepLink = pendingDeepLink,
-                    onDeepLinkHandled = onDeepLinkHandled,
-                    onSelectThemeMode = { mode ->
-                        scope.launch { prefsStore.setThemeMode(mode) }
+        var showOpeningSplash by rememberSaveable { mutableStateOf(true) }
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (user == null && !prefsState.isGuestMode) {
+                AuthScreen(
+                    themeMode = prefsState.themeMode,
+                    accentTheme = prefsState.accentTheme,
+                    savedAccounts = prefsState.savedAccounts,
+                    onToggleThemeMode = {
+                        val modes = ThemeMode.entries
+                        val next = modes[(modes.indexOf(prefsState.themeMode) + 1) % modes.size]
+                        scope.launch { prefsStore.setThemeMode(next) }
                     },
                     onSelectAccentTheme = { accent ->
                         scope.launch { prefsStore.setAccentTheme(accent) }
                     },
-                    onSaveSelectedVehicleId = { vehicleId ->
-                        scope.launch { prefsStore.setSelectedVehicleId(vehicleId) }
-                    },
-                    onUpdateGuestName = { newName ->
-                        scope.launch { prefsStore.setGuestDisplayName(newName) }
-                    },
-                    onSwitchToGuestMode = {
+                    onContinueAsGuest = {
                         scope.launch { prefsStore.setGuestMode(true) }
                     },
-                    onExitGuestToSignIn = {
-                        scope.launch { prefsStore.setGuestMode(false) }
-                    },
-                    onRemoveSavedAccount = { uid ->
-                        scope.launch { prefsStore.removeSavedAccount(uid) }
-                    }
+                    onAuthSuccess = { /* AuthStateListener updates currentUser automatically */ }
                 )
+            } else {
+                val sessionKey = user?.uid ?: "guest_local"
+                key(sessionKey) {
+                    MainHudScaffold(
+                        currentUser = user,
+                        prefsStore = prefsStore,
+                        prefsState = prefsState,
+                        pendingDeepLink = pendingDeepLink,
+                        onDeepLinkHandled = onDeepLinkHandled,
+                        onSelectThemeMode = { mode ->
+                            scope.launch { prefsStore.setThemeMode(mode) }
+                        },
+                        onSelectAccentTheme = { accent ->
+                            scope.launch { prefsStore.setAccentTheme(accent) }
+                        },
+                        onSaveSelectedVehicleId = { vehicleId ->
+                            scope.launch { prefsStore.setSelectedVehicleId(vehicleId) }
+                        },
+                        onUpdateGuestName = { newName ->
+                            scope.launch { prefsStore.setGuestDisplayName(newName) }
+                        },
+                        onSwitchToGuestMode = {
+                            scope.launch { prefsStore.setGuestMode(true) }
+                        },
+                        onExitGuestToSignIn = {
+                            scope.launch { prefsStore.setGuestMode(false) }
+                        },
+                        onRemoveSavedAccount = { uid ->
+                            scope.launch { prefsStore.removeSavedAccount(uid) }
+                        }
+                    )
+                }
             }
+
+            AppOpeningSplash(
+                visible = showOpeningSplash,
+                onFinished = { showOpeningSplash = false }
+            )
         }
     }
 }
@@ -524,13 +543,17 @@ fun MainHudScaffold(
                     ) {
                         HUD_DESTINATIONS.forEach { dest ->
                             val selected = currentRoute == dest.route
+                            val showLiveDot = dest.route == AppLinkConstants.ROUTE_HUD && liveTelemetry.isRecording
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateTo(dest.route) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
+                                    NavDestinationIcon(
+                                        selected = selected,
+                                        selectedIcon = dest.selectedIcon,
+                                        unselectedIcon = dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes),
+                                        showLiveDot = showLiveDot
                                     )
                                 },
                                 label = {
@@ -559,13 +582,17 @@ fun MainHudScaffold(
                     ) {
                         HUD_DESTINATIONS.forEach { dest ->
                             val selected = currentRoute == dest.route
+                            val showLiveDot = dest.route == AppLinkConstants.ROUTE_HUD && liveTelemetry.isRecording
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTo(dest.route) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
+                                    NavDestinationIcon(
+                                        selected = selected,
+                                        selectedIcon = dest.selectedIcon,
+                                        unselectedIcon = dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes),
+                                        showLiveDot = showLiveDot
                                     )
                                 },
                                 label = {
@@ -585,7 +612,22 @@ fun MainHudScaffold(
                 Box(modifier = Modifier.weight(1f)) {
                     NavHost(
                         navController = navController,
-                        startDestination = AppLinkConstants.ROUTE_HUD
+                        startDestination = AppLinkConstants.ROUTE_HUD,
+                        enterTransition = {
+                            fadeIn(animationSpec = tween(220)) + slideInVertically(
+                                initialOffsetY = { it / 22 },
+                                animationSpec = tween(240)
+                            )
+                        },
+                        exitTransition = {
+                            fadeOut(animationSpec = tween(160))
+                        },
+                        popEnterTransition = {
+                            fadeIn(animationSpec = tween(220))
+                        },
+                        popExitTransition = {
+                            fadeOut(animationSpec = tween(160))
+                        }
                     ) {
                         composable(AppLinkConstants.ROUTE_HUD) {
                             DriveHudScreen(
@@ -719,5 +761,39 @@ fun MainHudScaffold(
             },
             onDismiss = { viewModel.closeReportModal() }
         )
+    }
+}
+
+@Composable
+private fun NavDestinationIcon(
+    selected: Boolean,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    contentDescription: String,
+    showLiveDot: Boolean
+) {
+    Box(contentAlignment = Alignment.TopEnd) {
+        Icon(
+            imageVector = if (selected) selectedIcon else unselectedIcon,
+            contentDescription = contentDescription
+        )
+        if (showLiveDot) {
+            val pulse by rememberInfiniteTransition(label = "LiveNavPulse").animateFloat(
+                initialValue = 0.4f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(650),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "LiveNavAlpha"
+            )
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .alpha(pulse)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.error)
+            )
+        }
     }
 }

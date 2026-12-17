@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -170,6 +171,7 @@ fun TripHistoryScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateContentSize()
                                     .clickable { onOpenTrip(trip, hazards) }
                                     .testTag("trip_card_${trip.id}")
                             ) {
@@ -241,6 +243,11 @@ fun TripHistoryScreen(
                                             color = MaterialTheme.colorScheme.secondary
                                         )
                                     }
+                                    Text(
+                                        text = "Tap card to inspect full AI breakdown & hazards →",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
