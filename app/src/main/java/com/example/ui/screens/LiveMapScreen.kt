@@ -85,6 +85,7 @@ import com.example.ui.CloudFeedState
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.SpatialRadarFallbackCanvas
 import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
@@ -97,6 +98,7 @@ import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.rememberCameraPositionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -281,6 +283,25 @@ fun LiveMapScreen(
         }
     }
 
+    suspend fun moveCameraSafely(lat: Double, lng: Double, zoom: Float, durationMs: Int = 550) {
+        val dest = LatLng(lat, lng)
+        if (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT) {
+            cameraPositionState.position = CameraPosition.fromLatLngZoom(dest, zoom)
+            return
+        }
+        try {
+            MapsInitializer.initialize(context.applicationContext)
+            cameraPositionState.animate(
+                CameraUpdateFactory.newLatLngZoom(dest, zoom),
+                durationMs = durationMs
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            cameraPositionState.position = CameraPosition.fromLatLngZoom(dest, zoom)
+        }
+    }
+
     var centeredFirstLiveFix by remember { mutableStateOf(false) }
     LaunchedEffect(liveTelemetry.hasGpsFix) {
         if (liveTelemetry.hasGpsFix && !centeredFirstLiveFix && focusedDeepLink == null && !showDemoOverlay && selectedCorridorId == null) {
@@ -288,13 +309,7 @@ fun LiveMapScreen(
             focusCenterLat = liveTelemetry.currentLat
             focusCenterLng = liveTelemetry.currentLng
             onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
-            cameraPositionState.animate(
-                CameraUpdateFactory.newLatLngZoom(
-                    LatLng(liveTelemetry.currentLat, liveTelemetry.currentLng),
-                    15.5f
-                ),
-                durationMs = 500
-            )
+            moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 15.5f, durationMs = 500)
         }
     }
 
@@ -303,7 +318,6 @@ fun LiveMapScreen(
         if (target.lat != null && target.lng != null) {
             focusCenterLat = target.lat
             focusCenterLng = target.lng
-            val dest = LatLng(target.lat, target.lng)
             selectedPin = MapPinSelection(
                 title = target.label ?: "Linked Hotspot",
                 subtitle = target.hotspotId?.let { "App Link · $it" } ?: "Deep-linked coordinate",
@@ -313,10 +327,7 @@ fun LiveMapScreen(
                 hotspotId = target.hotspotId
             )
             onRefreshWebRoadOverlay(target.lat, target.lng)
-            cameraPositionState.animate(
-                CameraUpdateFactory.newLatLngZoom(dest, 16f),
-                durationMs = 600
-            )
+            moveCameraSafely(target.lat, target.lng, 16f, durationMs = 600)
         }
     }
 
@@ -779,12 +790,7 @@ fun LiveMapScreen(
                             focusCenterLng = liveTelemetry.currentLng
                             onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
                             scope.launch {
-                                cameraPositionState.animate(
-                                    CameraUpdateFactory.newLatLngZoom(
-                                        LatLng(liveTelemetry.currentLat, liveTelemetry.currentLng),
-                                        15.5f
-                                    )
-                                )
+                                moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 15.5f)
                             }
                         }
                     },
@@ -935,12 +941,7 @@ fun LiveMapScreen(
                             )
                             onRefreshWebRoadOverlay(preset.lat, preset.lng)
                             scope.launch {
-                                cameraPositionState.animate(
-                                    CameraUpdateFactory.newLatLngZoom(
-                                        LatLng(preset.lat, preset.lng),
-                                        preset.zoom
-                                    )
-                                )
+                                moveCameraSafely(preset.lat, preset.lng, preset.zoom)
                             }
                         },
                         label = { Text(preset.label) },
@@ -961,9 +962,7 @@ fun LiveMapScreen(
                             focusCenterLat = p.lat
                             focusCenterLng = p.lng
                             scope.launch {
-                                cameraPositionState.animate(
-                                    CameraUpdateFactory.newLatLngZoom(LatLng(p.lat, p.lng), 13.5f)
-                                )
+                                moveCameraSafely(p.lat, p.lng, 13.5f)
                             }
                         }
                     },
@@ -1025,12 +1024,7 @@ fun LiveMapScreen(
                         focusCenterLng = liveTelemetry.currentLng
                         onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
                         scope.launch {
-                            cameraPositionState.animate(
-                                CameraUpdateFactory.newLatLngZoom(
-                                    LatLng(liveTelemetry.currentLat, liveTelemetry.currentLng),
-                                    16f
-                                )
-                            )
+                            moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 16f)
                         }
                     }
                 },
