@@ -361,6 +361,7 @@ fun MainHudScaffold(
     val customVehicles by viewModel.customVehicles.collectAsStateWithLifecycle()
     val customLookupState by viewModel.customLookupState.collectAsStateWithLifecycle()
     val cumulativeWear by viewModel.cumulativeWearState.collectAsStateWithLifecycle()
+    val ecoSummary by viewModel.ecoSummaryState.collectAsStateWithLifecycle()
     val approachingAdvisory by viewModel.approachingHazardAdvisory.collectAsStateWithLifecycle()
     val analysisState by viewModel.analysisState.collectAsStateWithLifecycle()
     val selectedReport by viewModel.selectedReport.collectAsStateWithLifecycle()
@@ -653,6 +654,7 @@ fun MainHudScaffold(
                                 liveTelemetry = liveTelemetry,
                                 vehicleProfile = vehicleProfile,
                                 cumulativeWear = cumulativeWear,
+                                ecoSummary = ecoSummary,
                                 approachingAdvisory = approachingAdvisory,
                                 analysisState = analysisState,
                                 serverSyncState = serverSyncState,
@@ -687,6 +689,7 @@ fun MainHudScaffold(
                             TripHistoryScreen(
                                 tripsState = tripsState,
                                 hazardsState = hazardsState,
+                                ecoSummary = ecoSummary,
                                 onOpenTrip = { trip, hazards ->
                                     viewModel.openSavedTripReport(trip, hazards)
                                 },

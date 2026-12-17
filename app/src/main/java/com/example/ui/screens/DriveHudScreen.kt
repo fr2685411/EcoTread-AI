@@ -105,6 +105,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.CumulativeWearSummary
 import com.example.data.model.DriverHazardAdvisory
+import com.example.data.model.EcoGamificationSummary
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.PowertrainType
 import com.example.data.model.VehicleProfile
@@ -127,6 +128,7 @@ fun DriveHudScreen(
     liveTelemetry: LiveTelemetryState,
     vehicleProfile: VehicleProfile,
     cumulativeWear: CumulativeWearSummary = CumulativeWearSummary(),
+    ecoSummary: EcoGamificationSummary = EcoGamificationSummary(),
     approachingAdvisory: DriverHazardAdvisory? = null,
     analysisState: AnalysisUiState,
     serverSyncState: ServerSyncState = ServerSyncState.Syncing,
@@ -994,6 +996,125 @@ fun DriveHudScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+            }
+
+            // 5b. Eco-Tread Score, Smooth Streak, Savings & Badges Card
+            item {
+                var showBadges by remember { mutableStateOf(false) }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .animateContentSize()
+                        .clickable { showBadges = !showBadges }
+                        .testTag("eco_score_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Eco-Tread Score · ${ecoSummary.ecoTierLabel}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${ecoSummary.smoothStreakCount}-trip smooth streak · Est. Rs ${ecoSummary.estimatedSavingsInr} wear saved",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = "${ecoSummary.currentEcoScore}/100",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text(
+                                    text = "Pad life ~${String.format(Locale.US, "%,d", ecoSummary.estimatedPadLifeRemainingKm)} km",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text(
+                                    text = "Avg ${ecoSummary.averageEcoScore}/100 · Best ${ecoSummary.bestStreakCount} streak",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text(
+                                    text = "${ecoSummary.unlockedBadges.size}/5 Badges",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showBadges) {
+                            if (ecoSummary.unlockedBadges.isEmpty()) {
+                                Text(
+                                    text = "Log a trip or run Jaipur Demo to unlock First Telemetry, Smooth 3-Streak, and Featherfoot Pro badges.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ecoSummary.unlockedBadges.forEach { badge ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                            shape = MaterialTheme.shapes.small
+                                        ) {
+                                            Text(
+                                                text = "${badge.title} (${badge.thresholdLabel})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

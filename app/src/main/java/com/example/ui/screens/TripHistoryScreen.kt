@@ -37,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.model.EcoGamificationSummary
+import com.example.data.model.EcoScoreCalculator
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.TripRecord
 import com.example.ui.CloudFeedState
@@ -49,6 +51,7 @@ import java.util.Locale
 fun TripHistoryScreen(
     tripsState: CloudFeedState<List<TripRecord>>,
     hazardsState: CloudFeedState<List<MunicipalHazardRecord>>,
+    ecoSummary: EcoGamificationSummary = EcoGamificationSummary(),
     onOpenTrip: (TripRecord, List<MunicipalHazardRecord>) -> Unit,
     onDeleteTrip: (String) -> Unit,
     onQuickRunDemo: () -> Unit,
@@ -152,8 +155,8 @@ fun TripHistoryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 SummaryStatCard("Trips", "${trips.size}", Modifier.weight(1f))
-                                SummaryStatCard("Avg Eco", String.format("%.0f/100", avgEco), Modifier.weight(1f))
-                                SummaryStatCard("Total PM", String.format("%.0f mg", totalPm), Modifier.weight(1f))
+                                SummaryStatCard("Streak", "${ecoSummary.smoothStreakCount}x · ${ecoSummary.averageEcoScore}/100", Modifier.weight(1f))
+                                SummaryStatCard("Saved", "Rs ${ecoSummary.estimatedSavingsInr}", Modifier.weight(1f))
                             }
                         }
 
@@ -184,16 +187,33 @@ fun TripHistoryScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Surface(
-                                            color = if (trip.demoMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-                                            shape = MaterialTheme.shapes.extraSmall
+                                        val tierLabel = EcoScoreCalculator.scoreTierLabel(trip.ecoDrivingScore.toInt())
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Text(
-                                                text = if (trip.demoMode) "JAIPUR BENCHMARK" else "LIVE TELEMETRY",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (trip.demoMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
+                                            Surface(
+                                                color = if (trip.demoMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                                                shape = MaterialTheme.shapes.extraSmall
+                                            ) {
+                                                Text(
+                                                    text = if (trip.demoMode) "JAIPUR BENCHMARK" else "LIVE TELEMETRY",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (trip.demoMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                shape = MaterialTheme.shapes.extraSmall
+                                            ) {
+                                                Text(
+                                                    text = "$tierLabel · ${trip.ecoDrivingScore}/100",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(

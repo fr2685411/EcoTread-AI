@@ -383,5 +383,32 @@ class En237ModelTest {
         com.example.data.sensor.NoOpDriveServiceController.stop()
         assertTrue(!com.example.data.sensor.DriveServiceBridge.statusFlow.value.isActive)
     }
+
+    @Test
+    fun `eco score calculator computes streaks savings and badges accurately`() {
+        val emptyWear = com.example.data.model.CumulativeWearSummary(baselineBrakeWearPercent = 40.0)
+        val emptySummary = com.example.data.model.EcoScoreCalculator.computeSummary(emptyList(), emptyWear)
+        assertEquals(75, emptySummary.currentEcoScore)
+        assertEquals(0, emptySummary.smoothStreakCount)
+        assertEquals(0, emptySummary.estimatedSavingsInr)
+        assertEquals(25200, emptySummary.estimatedPadLifeRemainingKm)
+
+        val trips = listOf(
+            TripRecord(id = "t1", ecoDrivingScore = 90L, distanceKm = 10.0, totalPmMg = 38.0),
+            TripRecord(id = "t2", ecoDrivingScore = 82L, distanceKm = 10.0, totalPmMg = 52.0),
+            TripRecord(id = "t3", ecoDrivingScore = 76L, distanceKm = 10.0, totalPmMg = 60.0),
+            TripRecord(id = "t4", ecoDrivingScore = 62L, distanceKm = 5.0, totalPmMg = 88.0)
+        )
+        val summary = com.example.data.model.EcoScoreCalculator.computeSummary(trips, emptyWear)
+        assertEquals(90, summary.currentEcoScore)
+        assertEquals("Eco Master", summary.ecoTierLabel)
+        assertEquals(3, summary.smoothStreakCount)
+        assertEquals(3, summary.bestStreakCount)
+        assertTrue(summary.estimatedSavingsInr > 0)
+        assertTrue(summary.unlockedBadges.contains(com.example.data.model.EcoBadge.FIRST_DRIVE))
+        assertTrue(summary.unlockedBadges.contains(com.example.data.model.EcoBadge.SMOOTH_STREAK_3))
+        assertTrue(summary.unlockedBadges.contains(com.example.data.model.EcoBadge.FEATHERFOOT_PRO))
+        assertTrue(summary.unlockedBadges.contains(com.example.data.model.EcoBadge.CORRIDOR_GUARDIAN))
+    }
 }
 

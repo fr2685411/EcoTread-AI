@@ -10,6 +10,8 @@ import com.example.data.model.AssistantActionId
 import com.example.data.model.AssistantMessage
 import com.example.data.model.CumulativeWearSummary
 import com.example.data.model.DriverHazardAdvisory
+import com.example.data.model.EcoGamificationSummary
+import com.example.data.model.EcoScoreCalculator
 import com.example.data.model.En237AnalysisReport
 import com.example.data.model.HazardProximityHelper
 import com.example.data.model.HazardStatus
@@ -295,6 +297,16 @@ class EcoTreadViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = CumulativeWearSummary()
+        )
+
+    val ecoSummaryState: StateFlow<EcoGamificationSummary> =
+        combine(tripsState, cumulativeWearState) { tripsFeed, wear ->
+            val trips = (tripsFeed as? CloudFeedState.Success)?.data.orEmpty()
+            EcoScoreCalculator.computeSummary(trips, wear)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = EcoGamificationSummary()
         )
 
     val approachingHazardAdvisory: StateFlow<DriverHazardAdvisory?> =
