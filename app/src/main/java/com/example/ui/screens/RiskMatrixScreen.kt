@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddRoad
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,19 +32,23 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.HazardStatus
 import com.example.data.model.MunicipalHazardRecord
+import com.example.navigation.AppLinks
 import com.example.ui.CloudFeedState
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.RiskDistributionChart
@@ -50,10 +57,19 @@ import com.example.ui.components.RiskDistributionChart
 @Composable
 fun RiskMatrixScreen(
     hazardsState: CloudFeedState<List<MunicipalHazardRecord>>,
+    initialPriorityFilter: String? = null,
+    onViewOnLiveMap: (MunicipalHazardRecord) -> Unit,
     onAdvanceStatus: (MunicipalHazardRecord) -> Unit
 ) {
+    val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf("ALL") }
     val filters = listOf("ALL", "P1", "P2", "P3", "P4")
+
+    LaunchedEffect(initialPriorityFilter) {
+        if (!initialPriorityFilter.isNullOrBlank() && initialPriorityFilter in filters) {
+            selectedFilter = initialPriorityFilter
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -219,10 +235,55 @@ fun RiskMatrixScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
 
-                                    Row(
+                                    FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        OutlinedButton(
+                                            onClick = { onViewOnLiveMap(hazard) },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("map_hazard_${hazard.id}")
+                                        ) {
+                                            Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Live Map")
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                val httpsUrl = AppLinks.buildAppLinkUrl(
+                                                    pathSegment = "hazard",
+                                                    lat = hazard.lat,
+                                                    lng = hazard.lng,
+                                                    label = hazard.locationLabel,
+                                                    hotspotId = hazard.hotspotId,
+                                                    priority = hazard.riskPriority
+                                                )
+                                                val customUrl = AppLinks.buildCustomDeepLinkUrl(
+                                                    pathSegment = "hazard",
+                                                    lat = hazard.lat,
+                                                    lng = hazard.lng,
+                                                    label = hazard.locationLabel,
+                                                    hotspotId = hazard.hotspotId
+                                                )
+                                                AppLinks.shareAppLink(
+                                                    context = context,
+                                                    title = "${hazard.riskPriority} · ${hazard.locationLabel}",
+                                                    httpsUrl = httpsUrl,
+                                                    customUrl = customUrl
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("share_hazard_${hazard.id}")
+                                        ) {
+                                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Share Link")
+                                        }
+
                                         if (status != HazardStatus.RESOLVED) {
                                             FilledTonalButton(
                                                 onClick = { onAdvanceStatus(hazard) },
@@ -238,7 +299,7 @@ fun RiskMatrixScreen(
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                modifier = Modifier.padding(vertical = 8.dp)
+                                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.CheckCircle,

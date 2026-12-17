@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -17,6 +18,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -27,24 +30,30 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.MunicipalRiskTicket
+import com.example.navigation.AppLinks
 import com.example.ui.ReportModalData
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripReportModalSheet(
     data: ReportModalData,
+    onOpenTicketOnMap: (MunicipalRiskTicket) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val report = data.report
 
@@ -345,6 +354,53 @@ fun TripReportModalSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onOpenTicketOnMap(ticket) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("View Map")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val httpsUrl = AppLinks.buildAppLinkUrl(
+                                            pathSegment = "hazard",
+                                            lat = ticket.lat,
+                                            lng = ticket.lng,
+                                            label = ticket.locationLabel,
+                                            hotspotId = ticket.hotspotId,
+                                            priority = ticket.riskPriority
+                                        )
+                                        val customUrl = AppLinks.buildCustomDeepLinkUrl(
+                                            pathSegment = "hazard",
+                                            lat = ticket.lat,
+                                            lng = ticket.lng,
+                                            label = ticket.locationLabel,
+                                            hotspotId = ticket.hotspotId
+                                        )
+                                        AppLinks.shareAppLink(
+                                            context = context,
+                                            title = "${ticket.riskPriority} · ${ticket.locationLabel}",
+                                            httpsUrl = httpsUrl,
+                                            customUrl = customUrl
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Share Link")
+                                }
+                            }
                         }
                     }
                 }

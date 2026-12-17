@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,9 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,6 +82,9 @@ import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.HudAccentTheme
 import com.example.data.prefs.ThemeMode
 import com.example.data.sensor.LiveTelemetryCollector
+import com.example.navigation.AppDeepLinkTarget
+import com.example.navigation.AppLinkConstants
+import com.example.navigation.AppLinks
 import com.example.security.configureAppCheck
 import com.example.ui.EcoTreadViewModel
 import com.example.ui.auth.AuthScreen
@@ -87,6 +94,7 @@ import com.example.ui.components.AccountCenterSheet
 import com.example.ui.components.TripReportModalSheet
 import com.example.ui.components.VehicleGarageSheet
 import com.example.ui.screens.DriveHudScreen
+import com.example.ui.screens.LiveMapScreen
 import com.example.ui.screens.RiskMatrixScreen
 import com.example.ui.screens.TripHistoryScreen
 import com.example.ui.theme.EcoTreadTheme
@@ -95,11 +103,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-
-private const val ROUTE_DRIVE_HUD = "drive_hud"
-private const val ROUTE_TRIP_HISTORY = "trip_history"
-private const val ROUTE_RISK_MATRIX = "risk_matrix"
 
 private data class HudDestination(
     val route: String,
@@ -111,21 +116,28 @@ private data class HudDestination(
 
 private val HUD_DESTINATIONS = listOf(
     HudDestination(
-        route = ROUTE_DRIVE_HUD,
+        route = AppLinkConstants.ROUTE_HUD,
         labelRes = R.string.tab_drive,
         selectedIcon = Icons.Filled.Speed,
         unselectedIcon = Icons.Outlined.Speed,
         testTag = "nav_drive_hud"
     ),
     HudDestination(
-        route = ROUTE_TRIP_HISTORY,
+        route = AppLinkConstants.ROUTE_LIVE_MAP,
+        labelRes = R.string.tab_map,
+        selectedIcon = Icons.Filled.Map,
+        unselectedIcon = Icons.Outlined.Map,
+        testTag = "nav_live_map"
+    ),
+    HudDestination(
+        route = AppLinkConstants.ROUTE_TRIPS,
         labelRes = R.string.tab_history,
         selectedIcon = Icons.Filled.History,
         unselectedIcon = Icons.Outlined.History,
         testTag = "nav_trip_history"
     ),
     HudDestination(
-        route = ROUTE_RISK_MATRIX,
+        route = AppLinkConstants.ROUTE_MATRIX,
         labelRes = R.string.tab_matrix,
         selectedIcon = Icons.Filled.ReportProblem,
         unselectedIcon = Icons.Outlined.ReportProblem,
@@ -134,19 +146,39 @@ private val HUD_DESTINATIONS = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+
+    private val incomingDeepLinkFlow = MutableStateFlow<AppDeepLinkTarget?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         configureAppCheck(this, intent)
+        incomingDeepLinkFlow.value = AppLinks.parseIntent(intent)
 
         setContent {
-            EcoTreadRoot()
+            val pendingDeepLink by incomingDeepLinkFlow.collectAsStateWithLifecycle()
+            EcoTreadRoot(
+                pendingDeepLink = pendingDeepLink,
+                onDeepLinkHandled = { incomingDeepLinkFlow.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        AppLinks.parseIntent(intent)?.let { target ->
+            incomingDeepLinkFlow.value = target
         }
     }
 }
 
 @Composable
-fun EcoTreadRoot(auth: FirebaseAuth = Firebase.auth) {
+fun EcoTreadRoot(
+    pendingDeepLink: AppDeepLinkTarget? = null,
+    onDeepLinkHandled: () -> Unit = {},
+    auth: FirebaseAuth = Firebase.auth
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefsStore = remember(context) { AppPreferencesStore(context) }
@@ -159,6 +191,7 @@ fun EcoTreadRoot(auth: FirebaseAuth = Firebase.auth) {
 
     LaunchedEffect(user?.uid, user?.displayName, user?.email, user?.phoneNumber) {
         if (user != null) {
+            prefsStore.setGuestMode(false)
             prefsStore.upsertSavedAccount(buildSavedAccountEntry(user))
         }
     }
@@ -167,7 +200,7 @@ fun EcoTreadRoot(auth: FirebaseAuth = Firebase.auth) {
         themeMode = prefsState.themeMode,
         accentTheme = prefsState.accentTheme
     ) {
-        if (user == null) {
+        if (user == null && !prefsState.isGuestMode) {
             AuthScreen(
                 themeMode = prefsState.themeMode,
                 savedAccounts = prefsState.savedAccounts,
@@ -175,13 +208,20 @@ fun EcoTreadRoot(auth: FirebaseAuth = Firebase.auth) {
                     val next = if (prefsState.themeMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
                     scope.launch { prefsStore.setThemeMode(next) }
                 },
+                onContinueAsGuest = {
+                    scope.launch { prefsStore.setGuestMode(true) }
+                },
                 onAuthSuccess = { /* AuthStateListener updates currentUser automatically */ }
             )
         } else {
-            key(user.uid) {
+            val sessionKey = user?.uid ?: "guest_local"
+            key(sessionKey) {
                 MainHudScaffold(
                     currentUser = user,
+                    prefsStore = prefsStore,
                     prefsState = prefsState,
+                    pendingDeepLink = pendingDeepLink,
+                    onDeepLinkHandled = onDeepLinkHandled,
                     onSelectThemeMode = { mode ->
                         scope.launch { prefsStore.setThemeMode(mode) }
                     },
@@ -190,6 +230,15 @@ fun EcoTreadRoot(auth: FirebaseAuth = Firebase.auth) {
                     },
                     onSaveSelectedVehicleId = { vehicleId ->
                         scope.launch { prefsStore.setSelectedVehicleId(vehicleId) }
+                    },
+                    onUpdateGuestName = { newName ->
+                        scope.launch { prefsStore.setGuestDisplayName(newName) }
+                    },
+                    onSwitchToGuestMode = {
+                        scope.launch { prefsStore.setGuestMode(true) }
+                    },
+                    onExitGuestToSignIn = {
+                        scope.launch { prefsStore.setGuestMode(false) }
                     },
                     onRemoveSavedAccount = { uid ->
                         scope.launch { prefsStore.removeSavedAccount(uid) }
@@ -203,16 +252,24 @@ fun EcoTreadRoot(auth: FirebaseAuth = Firebase.auth) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainHudScaffold(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
+    prefsStore: AppPreferencesStore,
     prefsState: AppPreferencesState,
+    pendingDeepLink: AppDeepLinkTarget?,
+    onDeepLinkHandled: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectAccentTheme: (HudAccentTheme) -> Unit,
     onSaveSelectedVehicleId: (String) -> Unit,
+    onUpdateGuestName: (String) -> Unit,
+    onSwitchToGuestMode: () -> Unit,
+    onExitGuestToSignIn: () -> Unit,
     onRemoveSavedAccount: (String) -> Unit
 ) {
-    val currentUserId = currentUser.uid
+    val isGuestMode = currentUser == null
+    val sessionUid = currentUser?.uid ?: "guest_local"
+
     val viewModel: EcoTreadViewModel = viewModel(
-        key = currentUserId,
+        key = sessionUid,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -224,7 +281,9 @@ fun MainHudScaffold(
                     repository = TripRepository(db),
                     aiEngine = En237AiEngine(),
                     telemetryCollector = LiveTelemetryCollector(app),
-                    currentUserId = currentUserId
+                    prefsStore = prefsStore,
+                    currentUserId = sessionUid,
+                    isGuestMode = isGuestMode
                 )
             }
         }
@@ -255,6 +314,8 @@ fun MainHudScaffold(
     var showVehicleConfig by remember { mutableStateOf(false) }
     var showAccountCenter by remember { mutableStateOf(false) }
     var localSnackbar by remember { mutableStateOf<String?>(null) }
+    var focusedMapTarget by remember { mutableStateOf<AppDeepLinkTarget?>(null) }
+    var initialMatrixFilter by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(snackbarMessage) {
@@ -271,12 +332,7 @@ fun MainHudScaffold(
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_DRIVE_HUD
-
-    val userDisplayName = currentUser.displayName?.takeIf { it.isNotBlank() }
-        ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
-        ?: currentUser.email?.substringBefore("@")
-        ?: "Driver"
+    val currentRoute = navBackStackEntry?.destination?.route ?: AppLinkConstants.ROUTE_HUD
 
     fun navigateTo(route: String) {
         navController.navigate(route) {
@@ -286,6 +342,28 @@ fun MainHudScaffold(
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    LaunchedEffect(pendingDeepLink) {
+        val target = pendingDeepLink ?: return@LaunchedEffect
+        if (target.route == AppLinkConstants.ROUTE_LIVE_MAP) {
+            focusedMapTarget = target
+        }
+        if (!target.priorityFilter.isNullOrBlank()) {
+            initialMatrixFilter = target.priorityFilter
+        }
+        navigateTo(target.route)
+        localSnackbar = target.label?.let { "Opened App Link: $it" } ?: "Opened App Link"
+        onDeepLinkHandled()
+    }
+
+    val userDisplayName = if (currentUser == null) {
+        prefsState.guestDisplayName
+    } else {
+        currentUser.displayName?.takeIf { it.isNotBlank() }
+            ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
+            ?: currentUser.email?.substringBefore("@")
+            ?: "Driver"
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -318,9 +396,13 @@ fun MainHudScaffold(
                         }
 
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = if (isGuestMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
                             shape = MaterialTheme.shapes.medium,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isGuestMode) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            ),
                             modifier = Modifier
                                 .padding(end = 10.dp)
                                 .heightIn(min = 48.dp)
@@ -336,20 +418,32 @@ fun MainHudScaffold(
                                     modifier = Modifier
                                         .size(28.dp)
                                         .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary),
+                                        .background(
+                                            if (isGuestMode) MaterialTheme.colorScheme.secondary
+                                            else MaterialTheme.colorScheme.primary
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = userDisplayName.take(1).uppercase(),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
+                                    if (isGuestMode) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PersonOutline,
+                                            contentDescription = "Guest profile",
+                                            tint = MaterialTheme.colorScheme.onSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = userDisplayName.take(1).uppercase(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
                                 }
                                 Text(
-                                    text = userDisplayName.take(12),
+                                    text = if (isGuestMode) "Guest" else userDisplayName.take(12),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = if (isGuestMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
                         }
@@ -415,9 +509,9 @@ fun MainHudScaffold(
                 Box(modifier = Modifier.weight(1f)) {
                     NavHost(
                         navController = navController,
-                        startDestination = ROUTE_DRIVE_HUD
+                        startDestination = AppLinkConstants.ROUTE_HUD
                     ) {
-                        composable(ROUTE_DRIVE_HUD) {
+                        composable(AppLinkConstants.ROUTE_HUD) {
                             DriveHudScreen(
                                 liveTelemetry = liveTelemetry,
                                 vehicleProfile = vehicleProfile,
@@ -430,7 +524,20 @@ fun MainHudScaffold(
                                 onDismissError = { viewModel.dismissAnalysisError() }
                             )
                         }
-                        composable(ROUTE_TRIP_HISTORY) {
+                        composable(AppLinkConstants.ROUTE_LIVE_MAP) {
+                            LiveMapScreen(
+                                liveTelemetry = liveTelemetry,
+                                hazardsState = hazardsState,
+                                vehicleProfile = vehicleProfile,
+                                analysisState = analysisState,
+                                focusedDeepLink = focusedMapTarget,
+                                onRefreshLiveLocation = { granted -> viewModel.refreshLiveLocation(granted) },
+                                onStartLiveTrip = { granted -> viewModel.startLiveRecording(granted) },
+                                onStopAndAnalyzeTrip = { viewModel.stopAndAnalyzeLiveTrip() },
+                                onStatusFeedback = { msg -> localSnackbar = msg }
+                            )
+                        }
+                        composable(AppLinkConstants.ROUTE_TRIPS) {
                             TripHistoryScreen(
                                 tripsState = tripsState,
                                 hazardsState = hazardsState,
@@ -439,14 +546,26 @@ fun MainHudScaffold(
                                 },
                                 onDeleteTrip = { tripId -> viewModel.deleteTrip(tripId) },
                                 onQuickRunDemo = {
-                                    navigateTo(ROUTE_DRIVE_HUD)
+                                    navigateTo(AppLinkConstants.ROUTE_HUD)
                                     viewModel.runJaipurDemo()
                                 }
                             )
                         }
-                        composable(ROUTE_RISK_MATRIX) {
+                        composable(AppLinkConstants.ROUTE_MATRIX) {
                             RiskMatrixScreen(
                                 hazardsState = hazardsState,
+                                initialPriorityFilter = initialMatrixFilter,
+                                onViewOnLiveMap = { hazard ->
+                                    focusedMapTarget = AppDeepLinkTarget(
+                                        route = AppLinkConstants.ROUTE_LIVE_MAP,
+                                        lat = hazard.lat,
+                                        lng = hazard.lng,
+                                        label = hazard.locationLabel,
+                                        priorityFilter = hazard.riskPriority,
+                                        hotspotId = hazard.hotspotId
+                                    )
+                                    navigateTo(AppLinkConstants.ROUTE_LIVE_MAP)
+                                },
                                 onAdvanceStatus = { hazard -> viewModel.advanceHazardStatus(hazard) }
                             )
                         }
@@ -471,11 +590,16 @@ fun MainHudScaffold(
     if (showAccountCenter) {
         AccountCenterSheet(
             currentUser = currentUser,
+            isGuestMode = isGuestMode,
+            guestDisplayName = prefsState.guestDisplayName,
             savedAccounts = prefsState.savedAccounts,
             themeMode = prefsState.themeMode,
             accentTheme = prefsState.accentTheme,
             onSelectThemeMode = onSelectThemeMode,
             onSelectAccentTheme = onSelectAccentTheme,
+            onUpdateGuestName = onUpdateGuestName,
+            onSwitchToGuestMode = onSwitchToGuestMode,
+            onExitGuestToSignIn = onExitGuestToSignIn,
             onRemoveSavedAccount = onRemoveSavedAccount,
             onStatusFeedback = { msg -> localSnackbar = msg },
             onDismiss = { showAccountCenter = false }
@@ -485,6 +609,18 @@ fun MainHudScaffold(
     selectedReport?.let { reportData ->
         TripReportModalSheet(
             data = reportData,
+            onOpenTicketOnMap = { ticket ->
+                viewModel.closeReportModal()
+                focusedMapTarget = AppDeepLinkTarget(
+                    route = AppLinkConstants.ROUTE_LIVE_MAP,
+                    lat = ticket.lat,
+                    lng = ticket.lng,
+                    label = ticket.locationLabel,
+                    priorityFilter = ticket.riskPriority,
+                    hotspotId = ticket.hotspotId
+                )
+                navigateTo(AppLinkConstants.ROUTE_LIVE_MAP)
+            },
             onDismiss = { viewModel.closeReportModal() }
         )
     }

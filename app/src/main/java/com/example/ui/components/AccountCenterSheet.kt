@@ -24,10 +24,15 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
@@ -61,9 +66,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -71,6 +77,7 @@ import androidx.credentials.CredentialManager
 import com.example.data.prefs.HudAccentTheme
 import com.example.data.prefs.SavedAccountEntry
 import com.example.data.prefs.ThemeMode
+import com.example.navigation.AppLinks
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.sendPhoneOtp
 import com.example.ui.auth.signOut
@@ -84,17 +91,23 @@ import com.google.firebase.auth.FirebaseUser
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AccountCenterSheet(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
+    isGuestMode: Boolean,
+    guestDisplayName: String,
     savedAccounts: List<SavedAccountEntry>,
     themeMode: ThemeMode,
     accentTheme: HudAccentTheme,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectAccentTheme: (HudAccentTheme) -> Unit,
+    onUpdateGuestName: (String) -> Unit,
+    onSwitchToGuestMode: () -> Unit,
+    onExitGuestToSignIn: () -> Unit,
     onRemoveSavedAccount: (String) -> Unit,
     onStatusFeedback: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -104,17 +117,26 @@ fun AccountCenterSheet(
     var countryCode by remember { mutableStateOf("+91") }
     var otpCode by remember { mutableStateOf("") }
     var verificationId by remember { mutableStateOf<String?>(null) }
+    var guestNameDraft by remember(guestDisplayName) { mutableStateOf(guestDisplayName) }
     var isWorking by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    val activeTitle = currentUser.displayName?.takeIf { it.isNotBlank() }
-        ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
-        ?: currentUser.email?.substringBefore("@")
-        ?: "Driver"
-    val activeSub = currentUser.email?.takeIf { it.isNotBlank() }
-        ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
-        ?: "UID ${currentUser.uid.take(8)}"
-    val hasPhoneLinked = !currentUser.phoneNumber.isNullOrBlank()
+    val activeTitle = if (currentUser == null) {
+        guestDisplayName
+    } else {
+        currentUser.displayName?.takeIf { it.isNotBlank() }
+            ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
+            ?: currentUser.email?.substringBefore("@")
+            ?: "Driver"
+    }
+    val activeSub = if (currentUser == null) {
+        "Local device session · Reports saved offline on device"
+    } else {
+        currentUser.email?.takeIf { it.isNotBlank() }
+            ?: currentUser.phoneNumber?.takeIf { it.isNotBlank() }
+            ?: "UID ${currentUser.uid.take(8)}"
+    }
+    val hasPhoneLinked = !currentUser?.phoneNumber.isNullOrBlank()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -146,61 +168,123 @@ fun AccountCenterSheet(
 
             // Active Account Summary
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = activeTitle.take(1).uppercase(),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isGuestMode && currentUser == null) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = activeSub,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (hasPhoneLinked) {
+                ),
+                border = BorderStroke(
+                    1.dp,
+                    if (isGuestMode && currentUser == null) {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    }
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (currentUser == null) MaterialTheme.colorScheme.secondary
+                                    else MaterialTheme.colorScheme.primary
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (currentUser == null) {
+                                Icon(
+                                    imageVector = Icons.Filled.PersonOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondary
+                                )
+                            } else {
+                                Text(
+                                    text = activeTitle.take(1).uppercase(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Verified mobile: ${currentUser.phoneNumber}",
+                                text = activeTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = activeSub,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (hasPhoneLinked) {
+                                Text(
+                                    text = "Verified mobile: ${currentUser?.phoneNumber}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (currentUser == null) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.extraSmall
+                        ) {
+                            Text(
+                                text = if (currentUser == null) "GUEST" else "ACTIVE",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (currentUser == null) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = MaterialTheme.shapes.extraSmall
-                    ) {
-                        Text(
-                            text = "ACTIVE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+
+                    if (currentUser == null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = guestNameDraft,
+                                onValueChange = { guestNameDraft = it.take(32) },
+                                label = { Text("Guest Profile Name") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("guest_nickname_input")
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    onUpdateGuestName(guestNameDraft)
+                                    onStatusFeedback("Guest profile name updated.")
+                                },
+                                modifier = Modifier.height(50.dp)
+                            ) {
+                                Text("Save")
+                            }
+                        }
                     }
                 }
+            }
+
+            if (localError != null) {
+                Text(
+                    text = localError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
 
             // Appearance & Theme Controls
@@ -280,8 +364,8 @@ fun AccountCenterSheet(
                 }
             }
 
-            // Link Mobile Number Option
-            if (!hasPhoneLinked) {
+            // Link Mobile Number Option (for signed-in accounts)
+            if (currentUser != null && !hasPhoneLinked) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -318,13 +402,6 @@ fun AccountCenterSheet(
                         }
 
                         if (showLinkPhoneFlow) {
-                            if (localError != null) {
-                                Text(
-                                    text = localError.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
                             if (verificationId == null) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedTextField(
@@ -430,15 +507,69 @@ fun AccountCenterSheet(
                 }
             }
 
-            // Saved Accounts Switcher
+            // Profiles & Saved Accounts Switcher
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Saved Accounts (${savedAccounts.size})",
+                    text = "Profiles & Saved Accounts",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+
+                // Dedicated Guest Profile Row when currently signed into a Cloud account
+                if (currentUser != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isWorking) {
+                                onDismiss()
+                                signOut(credentialManager = credentialManager, scope = scope) {
+                                    onSwitchToGuestMode()
+                                }
+                            }
+                            .testTag("switch_to_guest_profile_row")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PersonOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
+                                Column {
+                                    Text(
+                                        text = guestDisplayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Offline on-device profile · No cloud sync",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Switch",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+
                 savedAccounts.forEach { account ->
-                    val isCurrent = account.uid == currentUser.uid
+                    val isCurrent = currentUser != null && account.uid == currentUser.uid
                     Surface(
                         color = if (isCurrent) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
@@ -455,7 +586,11 @@ fun AccountCenterSheet(
                             .clickable(enabled = !isCurrent && !isWorking) {
                                 if (account.providerLabel.contains("Mobile")) {
                                     onDismiss()
-                                    signOut(credentialManager = credentialManager, scope = scope)
+                                    if (currentUser != null) {
+                                        signOut(credentialManager = credentialManager, scope = scope)
+                                    } else {
+                                        onExitGuestToSignIn()
+                                    }
                                 } else {
                                     isWorking = true
                                     onGoogleSignInClicked(
@@ -530,7 +665,107 @@ fun AccountCenterSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Account Switch & Sign Out Actions
+            // Verified App Links & Deep-Link Controls
+            val sampleHttpsLink = remember {
+                AppLinks.buildAppLinkUrl(pathSegment = "map", label = "EcoTread Live Map")
+            }
+            val sampleCustomLink = remember {
+                AppLinks.buildCustomDeepLinkUrl(pathSegment = "map", label = "EcoTread Live Map")
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Verified Android App Links",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = sampleHttpsLink,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Deep URI: $sampleCustomLink",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(sampleHttpsLink))
+                                onStatusFeedback("App Link copied to clipboard.")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copy")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                AppLinks.shareAppLink(
+                                    context = context,
+                                    title = "Open EcoTread AI Live Map",
+                                    httpsUrl = sampleHttpsLink,
+                                    customUrl = sampleCustomLink
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Share")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    val testIntent = android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(sampleCustomLink)
+                                    ).setPackage(context.packageName)
+                                    context.startActivity(testIntent)
+                                    onDismiss()
+                                } catch (_: Exception) {
+                                    onStatusFeedback("Deep link intent failed.")
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("test_deep_link_button")
+                        ) {
+                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test")
+                        }
+                    }
+                }
+            }
+
+            // Account Switch & Sign Out / Exit Guest Actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -543,7 +778,7 @@ fun AccountCenterSheet(
                             credentialManager = credentialManager,
                             onAuthSuccess = {
                                 isWorking = false
-                                onStatusFeedback("Signed in to selected Google account.")
+                                onStatusFeedback("Signed in with Google.")
                                 onDismiss()
                             },
                             onAuthError = { err ->
@@ -562,13 +797,17 @@ fun AccountCenterSheet(
                 ) {
                     Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Switch Google")
+                    Text(if (currentUser == null) "Google Sync" else "Switch Google")
                 }
 
                 OutlinedButton(
                     onClick = {
                         onDismiss()
-                        signOut(credentialManager = credentialManager, scope = scope)
+                        if (currentUser != null) {
+                            signOut(credentialManager = credentialManager, scope = scope)
+                        } else {
+                            onExitGuestToSignIn()
+                        }
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -577,14 +816,18 @@ fun AccountCenterSheet(
                 ) {
                     Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Use Mobile OTP")
+                    Text("Mobile OTP")
                 }
             }
 
             Button(
                 onClick = {
                     onDismiss()
-                    signOut(credentialManager = credentialManager, scope = scope)
+                    if (currentUser != null) {
+                        signOut(credentialManager = credentialManager, scope = scope)
+                    } else {
+                        onExitGuestToSignIn()
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -597,7 +840,7 @@ fun AccountCenterSheet(
             ) {
                 Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Sign Out")
+                Text(if (currentUser == null) "Exit Guest Mode" else "Sign Out")
             }
         }
     }

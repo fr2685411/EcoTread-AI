@@ -12,6 +12,7 @@ import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
 import com.example.data.model.VehicleProfile
+import com.example.data.prefs.AppPreferencesStore
 import com.example.data.sensor.LiveTelemetryCollector
 import com.example.data.sensor.LiveTelemetryState
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -54,11 +55,17 @@ class EcoTreadViewModel(
     private val repository: TripRepository,
     private val aiEngine: En237AiEngine,
     private val telemetryCollector: LiveTelemetryCollector,
-    private val currentUserId: String
+    private val prefsStore: AppPreferencesStore,
+    private val currentUserId: String,
+    private val isGuestMode: Boolean
 ) : ViewModel() {
 
     val tripsState: StateFlow<CloudFeedState<List<TripRecord>>> =
-        repository.observeTrips(currentUserId)
+        (if (isGuestMode) {
+            prefsStore.guestTripsFlow
+        } else {
+            repository.observeTrips(currentUserId)
+        })
             .map<List<TripRecord>, CloudFeedState<List<TripRecord>>> { CloudFeedState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -76,7 +83,11 @@ class EcoTreadViewModel(
             )
 
     val hazardsState: StateFlow<CloudFeedState<List<MunicipalHazardRecord>>> =
-        repository.observeHazards(currentUserId)
+        (if (isGuestMode) {
+            prefsStore.guestHazardsFlow
+        } else {
+            repository.observeHazards(currentUserId)
+        })
             .map<List<MunicipalHazardRecord>, CloudFeedState<List<MunicipalHazardRecord>>> {
                 CloudFeedState.Success(it)
             }
@@ -111,6 +122,10 @@ class EcoTreadViewModel(
 
     fun updateVehicleProfile(updated: VehicleProfile) {
         _vehicleProfile.value = updated
+    }
+
+    fun refreshLiveLocation(hasLocationPermission: Boolean) {
+        telemetryCollector.refreshLiveLocation(hasLocationPermission)
     }
 
     fun startLiveRecording(hasLocationPermission: Boolean) {
@@ -153,12 +168,17 @@ class EcoTreadViewModel(
                     )
                 }
 
-                val saveResult = repository.saveAnalyzedTrip(currentUserId, payload, report)
-                if (saveResult.isFailure) {
-                    val saveErr = saveResult.exceptionOrNull()?.localizedMessage ?: "Cloud sync failed."
-                    _snackbarMessage.value = "Analyzed locally, cloud save failed: $saveErr"
+                if (isGuestMode) {
+                    prefsStore.saveGuestTrip(payload, report)
+                    _snackbarMessage.value = "Guest Mode: ${report.municipalAuthorityRiskMatrix.size} ticket(s) saved locally on-device."
                 } else {
-                    _snackbarMessage.value = "Trip & ${report.municipalAuthorityRiskMatrix.size} hazard ticket(s) synced to cloud."
+                    val saveResult = repository.saveAnalyzedTrip(currentUserId, payload, report)
+                    if (saveResult.isFailure) {
+                        val saveErr = saveResult.exceptionOrNull()?.localizedMessage ?: "Cloud sync failed."
+                        _snackbarMessage.value = "Analyzed locally, cloud save failed: $saveErr"
+                    } else {
+                        _snackbarMessage.value = "Trip & ${report.municipalAuthorityRiskMatrix.size} hazard ticket(s) synced to cloud."
+                    }
                 }
 
                 _analysisState.value = AnalysisUiState.Idle
@@ -212,22 +232,32 @@ class EcoTreadViewModel(
             HazardStatus.RESOLVED -> return
         }
         viewModelScope.launch {
-            val res = repository.updateHazardStatus(currentUserId, hazard.id, next)
-            _snackbarMessage.value = if (res.isSuccess) {
-                "${hazard.hotspotId} marked ${next.label}"
+            if (isGuestMode) {
+                prefsStore.updateGuestHazardStatus(hazard.id, next)
+                _snackbarMessage.value = "${hazard.hotspotId} marked ${next.label} (local)"
             } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Failed to update ticket status"
+                val res = repository.updateHazardStatus(currentUserId, hazard.id, next)
+                _snackbarMessage.value = if (res.isSuccess) {
+                    "${hazard.hotspotId} marked ${next.label}"
+                } else {
+                    res.exceptionOrNull()?.localizedMessage ?: "Failed to update ticket status"
+                }
             }
         }
     }
 
     fun deleteTrip(tripId: String) {
         viewModelScope.launch {
-            val res = repository.deleteTrip(currentUserId, tripId)
-            _snackbarMessage.value = if (res.isSuccess) {
-                "Trip removed from cloud history"
+            if (isGuestMode) {
+                prefsStore.deleteGuestTrip(tripId)
+                _snackbarMessage.value = "Trip removed from local guest storage"
             } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Failed to delete trip"
+                val res = repository.deleteTrip(currentUserId, tripId)
+                _snackbarMessage.value = if (res.isSuccess) {
+                    "Trip removed from cloud history"
+                } else {
+                    res.exceptionOrNull()?.localizedMessage ?: "Failed to delete trip"
+                }
             }
         }
     }

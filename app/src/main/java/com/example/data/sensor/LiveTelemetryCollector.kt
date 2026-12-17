@@ -25,6 +25,11 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+data class GeoPoint(
+    val lat: Double,
+    val lng: Double
+)
+
 data class TelemetrySamplePoint(
     val xMs2: Float,
     val yMs2: Float,
@@ -44,6 +49,7 @@ data class LiveTelemetryState(
     val distanceKm: Double = 0.0,
     val elapsedSeconds: Long = 0L,
     val capturedEvents: List<TelemetryEvent> = emptyList(),
+    val routeTrack: List<GeoPoint> = emptyList(),
     val waveformHistory: List<TelemetrySamplePoint> = emptyList(),
     val sensorSourceLabel: String = "Standby",
     val peakShockZMs2: Double = 0.0,
@@ -180,14 +186,59 @@ class LiveTelemetryCollector(context: Context) {
 
             _state.update { current ->
                 previousSpeedKmh = current.speedKmh
+                val newPoint = GeoPoint(loc.latitude, loc.longitude)
+                val updatedTrack = if (current.isRecording) {
+                    val lastPt = current.routeTrack.lastOrNull()
+                    if (lastPt == null || abs(lastPt.lat - newPoint.lat) > 0.00003 || abs(lastPt.lng - newPoint.lng) > 0.00003) {
+                        (current.routeTrack + newPoint).takeLast(500)
+                    } else {
+                        current.routeTrack
+                    }
+                } else {
+                    current.routeTrack
+                }
                 current.copy(
                     speedKmh = round1(speedKmh),
                     currentLat = loc.latitude,
                     currentLng = loc.longitude,
                     hasGpsFix = true,
-                    distanceKm = round2(current.distanceKm + addedKm)
+                    distanceKm = round2(current.distanceKm + addedKm),
+                    routeTrack = updatedTrack
                 )
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun refreshLiveLocation(hasLocationPermission: Boolean) {
+        if (!hasLocationPermission) return
+        try {
+            fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+                if (loc != null) {
+                    _state.update { current ->
+                        current.copy(
+                            currentLat = loc.latitude,
+                            currentLng = loc.longitude,
+                            hasGpsFix = true
+                        )
+                    }
+                }
+            }
+            fusedLocationClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+                .addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        _state.update { current ->
+                            current.copy(
+                                currentLat = loc.latitude,
+                                currentLng = loc.longitude,
+                                hasGpsFix = true,
+                                speedKmh = if (loc.hasSpeed()) round1(loc.speed * 3.6) else current.speedKmh
+                            )
+                        }
+                    }
+                }
+        } catch (_: SecurityException) {
+            // Permission revoked mid-flight; ignore cleanly.
         }
     }
 
@@ -215,8 +266,16 @@ class LiveTelemetryCollector(context: Context) {
             else -> "No Hardware Accel Detected"
         }
 
+        val initialLat = _state.value.currentLat
+        val initialLng = _state.value.currentLng
+        val hadFix = _state.value.hasGpsFix
+
         _state.value = LiveTelemetryState(
             isRecording = true,
+            currentLat = initialLat,
+            currentLng = initialLng,
+            hasGpsFix = hadFix,
+            routeTrack = if (hadFix) listOf(GeoPoint(initialLat, initialLng)) else emptyList(),
             sensorSourceLabel = sensorDesc
         )
 

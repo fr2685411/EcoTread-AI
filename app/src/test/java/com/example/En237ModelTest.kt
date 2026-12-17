@@ -73,4 +73,60 @@ class En237ModelTest {
         assertEquals(72.3, report.nonExhaustEmissionsMg.totalPmMg, 0.001)
         assertTrue(report.vehicleWearAndMaintenance.inspectionRequired)
     }
+
+    @Test
+    fun `verified https app links parse both dev and pre domains cleanly`() {
+        val preUrl = "https://${com.example.navigation.AppLinkConstants.SHARED_HOST}/map" +
+            "?lat=26.89210&lng=75.80650&label=JLN+Marg+Junction&hotspotId=HS-01&priority=P1"
+        val parsedPre = com.example.navigation.AppLinks.parseUrlString(preUrl)
+        assertEquals(com.example.navigation.AppLinkConstants.ROUTE_LIVE_MAP, parsedPre?.route)
+        assertEquals(26.8921, parsedPre?.lat ?: 0.0, 0.0001)
+        assertEquals(75.8065, parsedPre?.lng ?: 0.0, 0.0001)
+        assertEquals("JLN Marg Junction", parsedPre?.label)
+        assertEquals("HS-01", parsedPre?.hotspotId)
+        assertEquals("P1", parsedPre?.priorityFilter)
+
+        val devMatrixUrl = "https://${com.example.navigation.AppLinkConstants.DEV_HOST}/matrix?priority=P2"
+        val parsedDev = com.example.navigation.AppLinks.parseUrlString(devMatrixUrl)
+        assertEquals(com.example.navigation.AppLinkConstants.ROUTE_MATRIX, parsedDev?.route)
+        assertEquals("P2", parsedDev?.priorityFilter)
+    }
+
+    @Test
+    fun `custom ecotread scheme and builder roundtrip preserve target coordinates`() {
+        val builtCustom = com.example.navigation.AppLinks.buildCustomDeepLinkUrl(
+            pathSegment = "map",
+            lat = 26.8543,
+            lng = 75.8031,
+            label = "Tonk Road Cut",
+            hotspotId = "HS-02"
+        )
+        val parsed = com.example.navigation.AppLinks.parseUrlString(builtCustom)
+        assertEquals(com.example.navigation.AppLinkConstants.ROUTE_LIVE_MAP, parsed?.route)
+        assertEquals(26.8543, parsed?.lat ?: 0.0, 0.0001)
+        assertEquals(75.8031, parsed?.lng ?: 0.0, 0.0001)
+        assertEquals("Tonk Road Cut", parsed?.label)
+        assertEquals("HS-02", parsed?.hotspotId)
+    }
+
+    @Test
+    fun `app link parser rejects untrusted hosts insecure http and invalid bounds`() {
+        assertEquals(
+            null,
+            com.example.navigation.AppLinks.parseUrlString("http://${com.example.navigation.AppLinkConstants.SHARED_HOST}/map")
+        )
+        assertEquals(
+            null,
+            com.example.navigation.AppLinks.parseUrlString("https://evil.example.com/map?lat=26.9&lng=75.8")
+        )
+
+        val outOfBounds = com.example.navigation.AppLinks.parseUrlString(
+            "https://${com.example.navigation.AppLinkConstants.SHARED_HOST}/hazard?lat=199.0&lng=75.8&priority=DROP_TABLE"
+        )
+        // Untrusted coordinate/filter fields must be sanitized out; hazard without valid lat/lng routes to matrix
+        assertEquals(com.example.navigation.AppLinkConstants.ROUTE_MATRIX, outOfBounds?.route)
+        assertEquals(null, outOfBounds?.lat)
+        assertEquals(null, outOfBounds?.lng)
+        assertEquals(null, outOfBounds?.priorityFilter)
+    }
 }

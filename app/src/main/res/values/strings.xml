@@ -3,6 +3,7 @@
     <string name="sign_in_google">Sign in with Google</string>
     <string name="sign_out">Sign out</string>
     <string name="tab_drive">Drive HUD</string>
+    <string name="tab_map">Live Map</string>
     <string name="tab_history">Trips</string>
     <string name="tab_matrix">Risk Matrix</string>
     <string name="start_live_trip">Start Live Trip</string>
