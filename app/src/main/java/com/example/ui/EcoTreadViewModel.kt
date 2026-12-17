@@ -242,8 +242,8 @@ class EcoTreadViewModel(
             userProfileCloudState,
             _lastSyncWriteError,
             _isSyncingNow,
-            _pendingCloudUploads
-        ) { tripsFeed, profileFeed, writeError, syncingNow, pendingUploads ->
+            prefsStore.guestTripsFlow
+        ) { tripsFeed, profileFeed, writeError, syncingNow, queuedLocalTrips ->
             when {
                 isGuestMode -> {
                     val guestTripsCount = (tripsFeed as? CloudFeedState.Success)?.data?.size ?: 0
@@ -252,15 +252,15 @@ class EcoTreadViewModel(
                 syncingNow -> ServerSyncState.Syncing
                 writeError != null -> ServerSyncState.CloudError(
                     message = writeError,
-                    pendingRetryCount = pendingUploads.size
+                    pendingRetryCount = queuedLocalTrips.size
                 )
                 profileFeed is CloudFeedState.Error -> ServerSyncState.CloudError(
                     message = profileFeed.message,
-                    pendingRetryCount = pendingUploads.size
+                    pendingRetryCount = queuedLocalTrips.size
                 )
                 tripsFeed is CloudFeedState.Error -> ServerSyncState.CloudError(
                     message = tripsFeed.message,
-                    pendingRetryCount = pendingUploads.size
+                    pendingRetryCount = queuedLocalTrips.size
                 )
                 tripsFeed is CloudFeedState.Loading || profileFeed is CloudFeedState.Loading ->
                     ServerSyncState.Syncing
@@ -271,7 +271,7 @@ class EcoTreadViewModel(
                         userId = currentUserId,
                         profileSynced = profile != null,
                         tripsCount = tripsCount,
-                        pendingRetryCount = pendingUploads.size
+                        pendingRetryCount = queuedLocalTrips.size
                     )
                 }
             }
@@ -716,9 +716,9 @@ class EcoTreadViewModel(
                     val saveResult = repository.saveAnalyzedTrip(currentUserId, payload, report)
                     if (saveResult.isFailure) {
                         val saveErr = saveResult.exceptionOrNull()?.localizedMessage ?: "Cloud sync failed."
-                        _pendingCloudUploads.value = (_pendingCloudUploads.value + (payload to report)).takeLast(10)
+                        prefsStore.saveGuestTrip(payload, report)
                         _lastSyncWriteError.value = saveErr
-                        _snackbarMessage.value = "Analyzed! Queued for retry — DB error: $saveErr"
+                        _snackbarMessage.value = "Analyzed & persisted in offline queue — will auto-sync when online."
                     } else {
                         _lastSyncWriteError.value = null
                         syncProfileToCloud(silent = true)

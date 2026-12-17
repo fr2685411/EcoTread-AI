@@ -27,6 +27,13 @@
 - Bumped app version to `versionCode = 2`, `versionName = "1.1.0"` in [app/build.gradle.kts](app/build.gradle.kts) for distinct GitHub Release APK publishing (`v1.1.0`).
 - Verified `testDebugUnitTest` (17/17 tests passing) and `assembleDebug` locally, and verified live `osmdroid` OpenStreetMap tiles, active vehicle marker, and Drive HUD layout on physical device `RMX5250IN` (`R8W4BA9XORSK9H9X`).
 - Audited Git working tree, commit history, `app/build.gradle.kts`, and release APK resources for secret leaks; confirmed `.env`, `app/google-services.json`, `debug.keystore`, and `local.properties` are gitignored and absent from git history, and added Rule 6 (pre-release secret hygiene check) to `CONTEXT.md`.
+- Implemented and verified Play Store-grade upgrades 1–6 (bumped to `versionCode = 3`, `versionName = "1.2.0"`):
+  1. **Foreground Drive Service & Live Notification** (`DriveTrackingService.kt`, `DriveServiceBridge`, Pause/Resume/Stop controls in `LiveTelemetryCollector.kt` and `DriveHudScreen.kt`, `POST_NOTIFICATIONS` & Android 14+ foreground service types).
+  2. **Eco-Tread Score, Smooth Streaks, Badges & Savings** (`EcoScoreModels.kt`, interactive score/savings/badges card on `DriveHudScreen.kt`, streak & tier badges on `TripHistoryScreen.kt`).
+  3. **Voice-First AI Coach & Contextual Chips** (`VoiceCoachManager.kt` TTS cues + speech-input mic in `EcoTreadAssistantSheet.kt`, spoken alert toggle, 1-tap *"Ask AI"* chips in `TripReportModalSheet` & `RiskMatrixScreen.kt`).
+  4. **Live Map Quick Hazard Reporting, Course-Up & Offline Cache** (`QuickHazardPreset` + `TripRepository.saveQuickHazardReport` + `AppPreferencesStore.saveGuestHazard`, bearing-aligned Course-Up rotation, 1-tap Waze-style quick hazard bar, and `OsmMapHelper.cacheCorridorTiles`).
+  5. **Speed-Braking Sparkline, Shareable Eco-Impact Card & Home Widget** (`TripSparklineChart` in `TelemetryCharts.kt`, `EcoShareCardRenderer.kt` + `FileProvider` PNG card share, and `EcoTreadWidgetProvider` glanceable Home Screen widget).
+  6. **Persistent Offline Sync Queue & Release Hardening** (`EcoTreadViewModel` persists failed cloud uploads into DataStore offline queue + `ConnectivityManager.NetworkCallback` auto-sync, R8/Proguard rules in `app/proguard-rules.pro` with `isMinifyEnabled = true` / `isShrinkResources = true`).
 
 **Prior recent commits on `main`:**
 - `86ebeb8` — `docs: add CONTEXT.md for AI Studio and Antigravity relay`

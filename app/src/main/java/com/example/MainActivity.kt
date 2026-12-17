@@ -1,6 +1,9 @@
 package com.example
 
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -412,6 +415,28 @@ fun MainHudScaffold(
 
     DisposableEffect(voiceCoach) {
         onDispose { voiceCoach.shutdown() }
+    }
+
+    DisposableEffect(isGuestMode, voiceContext) {
+        if (isGuestMode) {
+            onDispose {}
+        } else {
+            val cm = voiceContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    viewModel.retryCloudSync()
+                }
+            }
+            val registered = runCatching {
+                cm?.registerDefaultNetworkCallback(callback)
+                true
+            }.getOrDefault(false)
+            onDispose {
+                if (registered) {
+                    runCatching { cm?.unregisterNetworkCallback(callback) }
+                }
+            }
+        }
     }
 
     LaunchedEffect(
