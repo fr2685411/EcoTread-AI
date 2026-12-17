@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -41,6 +43,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -64,6 +67,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.model.CumulativeWearSummary
+import com.example.data.model.DriverHazardAdvisory
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.PowertrainType
 import com.example.data.model.VehicleProfile
@@ -76,9 +81,12 @@ import com.example.ui.components.LiveWaveformChart
 fun DriveHudScreen(
     liveTelemetry: LiveTelemetryState,
     vehicleProfile: VehicleProfile,
+    cumulativeWear: CumulativeWearSummary = CumulativeWearSummary(),
+    approachingAdvisory: DriverHazardAdvisory? = null,
     analysisState: AnalysisUiState,
     onOpenVehicleConfig: () -> Unit,
     onStartLiveTrip: (Boolean) -> Unit,
+    onStartWalkAndStopTest: () -> Unit = {},
     onStopAndAnalyzeTrip: () -> Unit,
     onRunJaipurDemo: () -> Unit,
     onRetryAnalysis: () -> Unit,
@@ -189,6 +197,138 @@ fun DriveHudScreen(
                             HudSpecBadge("${vehicleProfile.estimatedMassKg} kg mass", Modifier.weight(1f))
                             HudSpecBadge(vehicleProfile.powerLabel.substringBefore("@").trim(), Modifier.weight(1f))
                             HudSpecBadge("${vehicleProfile.torqueNm} Nm", Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Approaching Road Hazard Advisory Banner (Live GPS vs Hazards & Sharp Turns)
+            approachingAdvisory?.let { advisory ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (advisory.isCritical) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            }
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = "Approaching hazard warning",
+                                tint = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = advisory.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (advisory.isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = advisory.subtitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                color = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                shape = MaterialTheme.shapes.extraSmall
+                            ) {
+                                Text(
+                                    text = advisory.severityBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (advisory.isCritical) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Predictive Cumulative Component Wear Advisor
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (cumulativeWear.inspectionAlertActive) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        }
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (cumulativeWear.inspectionAlertActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Build,
+                                    contentDescription = null,
+                                    tint = if (cumulativeWear.inspectionAlertActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Cumulative Pad & Tire Health",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = "${cumulativeWear.loggedTripsCount} trips · ${String.format("%.0f kJ", cumulativeWear.totalDissipatedEnergyKj)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        CumulativeWearRow(
+                            label = "Brake Pads",
+                            percent = cumulativeWear.currentBrakeWearPercent,
+                            addedPercent = cumulativeWear.addedBrakeWearPercent,
+                            isAlert = cumulativeWear.currentBrakeWearPercent >= 75.0
+                        )
+                        CumulativeWearRow(
+                            label = "Tire Tread Stress",
+                            percent = cumulativeWear.currentTireWearPercent,
+                            addedPercent = cumulativeWear.addedTireWearPercent,
+                            isAlert = cumulativeWear.currentTireWearPercent >= 70.0
+                        )
+
+                        if (cumulativeWear.inspectionAlertActive) {
+                            Text(
+                                text = "Inspection threshold reached: book a checkup at a certified service center.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
                         }
                     }
                 }
@@ -411,10 +551,15 @@ fun DriveHudScreen(
                             Text(
                                 text = "Source: ${liveTelemetry.sensorSourceLabel}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = String.format("Peak Z: %.1f · Brake Y: %.1f", liveTelemetry.peakShockZMs2, liveTelemetry.peakBrakingYMs2),
+                                text = if (liveTelemetry.filteredParkedShakesCount > 0) {
+                                    "Filtered ${liveTelemetry.filteredParkedShakesCount} parked shakes"
+                                } else {
+                                    String.format("Peak Z: %.1f · Brake Y: %.1f", liveTelemetry.peakShockZMs2, liveTelemetry.peakBrakingYMs2)
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -459,6 +604,21 @@ fun DriveHudScreen(
                                 ),
                                 style = MaterialTheme.typography.titleMedium
                             )
+                        }
+
+                        if (!liveTelemetry.isRecording) {
+                            FilledTonalButton(
+                                onClick = onStartWalkAndStopTest,
+                                enabled = !isAnalyzing,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("walk_and_stop_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.DirectionsWalk, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Walk & Stop Venue Test Mode (Indoor 3-Axis)")
+                            }
                         }
                     }
                 }
@@ -565,6 +725,36 @@ fun DriveHudScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CumulativeWearRow(
+    label: String,
+    percent: Double,
+    addedPercent: Double,
+    isAlert: Boolean
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = String.format("%.1f%% (+%.2f%% logged)", percent, addedPercent),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isAlert) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
+            )
+        }
+        LinearProgressIndicator(
+            progress = { (percent / 100.0).toFloat().coerceIn(0.02f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp),
+            color = if (isAlert) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
     }
 }
 

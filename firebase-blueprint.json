@@ -2,20 +2,20 @@
   "entities": {
     "TripRecord": {
       "title": "TripRecord",
-      "description": "Analyzed EN2-37 vehicle trip with non-exhaust brake/tire PM emissions, wear metrics, and driver coaching.",
+      "description": "Analyzed EN2-37 vehicle trip with non-exhaust brake/tire PM emissions, wear metrics, local AQI context, and driver coaching.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
         "city": { "type": "string", "description": "City name for trip localization." },
         "corridor": { "type": "string", "description": "Road corridor or route description." },
         "distanceKm": { "type": "number", "description": "Total trip distance in kilometers." },
-        "vehicleClass": { "type": "string", "description": "Vehicle body class (e.g., Mid-Size SUV)." },
+        "vehicleClass": { "type": "string", "description": "Vehicle model or class (e.g., Tata Nexon Fearless)." },
         "powertrain": {
           "type": "string",
           "enum": ["ICE_PETROL", "ICE_DIESEL", "HYBRID", "EV"],
           "description": "Vehicle powertrain type."
         },
-        "estimatedMassKg": { "type": "integer", "description": "Vehicle curb plus load mass in kg." },
+        "estimatedMassKg": { "type": "integer", "description": "Vehicle curb plus load mass in kg (100 to 40000 kg covering 2Ws, e-rickshaws, cars, SUVs)." },
         "demoMode": { "type": "boolean", "description": "Whether generated from the Jaipur benchmark preset." },
         "ecoDrivingScore": { "type": "integer", "description": "0 to 100 braking/cornering smoothness score." },
         "roadQualityIndex": { "type": "integer", "description": "0 to 100 asphalt smoothness score." },
@@ -34,6 +34,13 @@
         "ecoSpeedRecommendations": { "type": "array", "description": "List of eco-driving speed coaching tips." },
         "upcomingRoadHazardWarnings": { "type": "array", "description": "List of corridor rough-road driver warnings." },
         "hotspotCount": { "type": "integer", "description": "Number of municipal risk tickets generated for this trip." },
+        "dissipatedKineticEnergyKj": { "type": "number", "description": "Optional dissipated kinetic braking energy in kJ." },
+        "aqiValue": { "type": "integer", "description": "Optional Search-grounded local city AQI index (0-2000)." },
+        "aqiCategory": { "type": "string", "description": "Optional local AQI severity category label." },
+        "ambientPm25UgM3": { "type": "number", "description": "Optional ambient city PM2.5 concentration in ug/m3." },
+        "aqiWeatherSummary": { "type": "string", "description": "Optional temperature/wind/humidity summary." },
+        "aqiHealthImpactNote": { "type": "string", "description": "Optional contextual health impact summary." },
+        "aqiSourceAttribution": { "type": "string", "description": "Optional grounding attribution string." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -87,6 +94,7 @@
         "detectedDefectType": { "type": "string", "description": "Detected road defect or chronic braking pattern." },
         "estimatedPm10SpikeMg": { "type": "number", "description": "Localized PM10 spike in milligrams." },
         "recommendedAuthorityAction": { "type": "string", "description": "Recommended municipal action and SLA." },
+        "jurisdictionAgency": { "type": "string", "description": "Optional routed civic agency (JDA, JMC, NHAI, or JDA / JMC)." },
         "status": {
           "type": "string",
           "enum": ["OPEN", "DISPATCHED", "RESOLVED"],

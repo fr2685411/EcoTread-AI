@@ -7,18 +7,29 @@ import com.example.data.model.HazardStatus
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
+import com.example.ui.auth.authStateFlow
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.map
+import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.tasks.await
+
+private const val MAX_BATCH_DELETE_OPS = 450
 
 class TripRepository(
     private val db: FirebaseFirestore,
@@ -31,33 +42,96 @@ class TripRepository(
     )
 
     private fun requireAuthorizedUserId(expectedUserId: String): String {
+        val cleanExpected = expectedUserId.trim()
+        require(cleanExpected.isNotBlank()) { "Authenticated user ID must not be blank." }
         val uid = auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
-        check(uid == expectedUserId) { "Signed-in user changed; refusing cross-user operation." }
+            ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
+        check(uid == cleanExpected) { "Signed-in user changed; refusing cross-user operation." }
         return uid
     }
 
-    fun observeTrips(userId: String): Flow<List<TripRecord>> =
-        db.collection("users").document(userId).collection("trips")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    TripRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
+    private fun Double.safeFiniteNonNegative(maxVal: Double? = null): Double {
+        val finite = if (isFinite()) coerceAtLeast(0.0) else 0.0
+        return if (maxVal != null) finite.coerceAtMost(maxVal) else finite
+    }
 
-    fun observeHazards(userId: String): Flow<List<MunicipalHazardRecord>> =
-        db.collection("users").document(userId).collection("hazards")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    MunicipalHazardRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeTrips(userId: String): Flow<List<TripRecord>> {
+        if (userId.isBlank()) return emptyFlow()
+        val path = "users/$userId/trips"
+        return auth.authStateFlow()
+            .map { it?.uid == userId }
+            .distinctUntilChanged()
+            .flatMapLatest { isActiveOwner ->
+                if (!isActiveOwner) {
+                    emptyFlow()
+                } else {
+                    flow {
+                        val uid = requireAuthorizedUserId(userId)
+                        emitAll(
+                            db.collection("users").document(uid).collection("trips")
+                                .orderBy("createdAt", Query.Direction.DESCENDING)
+                                .snapshots()
+                                .map { snapshot ->
+                                    snapshot.toObjects(
+                                        TripRecord::class.java,
+                                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                    )
+                                }
+                        )
+                    }.catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                        }
+                        throw error
+                    }
+                }
             }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeHazards(userId: String): Flow<List<MunicipalHazardRecord>> {
+        if (userId.isBlank()) return emptyFlow()
+        val path = "users/$userId/hazards"
+        return auth.authStateFlow()
+            .map { it?.uid == userId }
+            .distinctUntilChanged()
+            .flatMapLatest { isActiveOwner ->
+                if (!isActiveOwner) {
+                    emptyFlow()
+                } else {
+                    flow {
+                        val uid = requireAuthorizedUserId(userId)
+                        emitAll(
+                            db.collection("users").document(uid).collection("hazards")
+                                .orderBy("createdAt", Query.Direction.DESCENDING)
+                                .snapshots()
+                                .map { snapshot ->
+                                    snapshot.toObjects(
+                                        MunicipalHazardRecord::class.java,
+                                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                    )
+                                }
+                        )
+                    }.catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                        }
+                        throw error
+                    }
+                }
+            }
+    }
 
     suspend fun saveAnalyzedTrip(
         userId: String,
@@ -73,59 +147,76 @@ class TripRepository(
             val sanitizedCity = payload.city.trim().ifBlank { "Unknown City" }.take(80)
             val sanitizedCorridor = payload.corridor.trim().ifBlank { "Urban Corridor" }.take(140)
             val sanitizedVehicleClass = payload.vehicleClass.trim().ifBlank { "Sedan" }.take(60)
-            val sanitizedMassKg = payload.estimatedMassKg.coerceIn(400, 40000)
-            val sanitizedDistanceKm = payload.distanceKm.coerceIn(0.0, 5000.0)
-            val sanitizedEcoTips = report.driverCoachAndHazardAlerts.ecoSpeedRecommendations.take(10)
-            val sanitizedWarnings = report.driverCoachAndHazardAlerts.upcomingRoadHazardWarnings.take(20)
+            val sanitizedMassKg = payload.estimatedMassKg.coerceIn(100, 40000)
+            val sanitizedDistanceKm = payload.distanceKm.safeFiniteNonNegative(5000.0)
+            val sanitizedEcoTips = report.driverCoachAndHazardAlerts.ecoSpeedRecommendations
+                .mapNotNull { it.trim().take(280).takeIf(String::isNotBlank) }
+                .take(10)
+            val sanitizedWarnings = report.driverCoachAndHazardAlerts.upcomingRoadHazardWarnings
+                .mapNotNull { it.trim().take(280).takeIf(String::isNotBlank) }
+                .take(20)
             val tickets = report.municipalAuthorityRiskMatrix.take(100)
+            val aqi = report.localAqiContext
 
-            val tripData = mapOf(
-                "userId" to uid,
-                "city" to sanitizedCity,
-                "corridor" to sanitizedCorridor,
-                "distanceKm" to sanitizedDistanceKm,
-                "vehicleClass" to sanitizedVehicleClass,
-                "powertrain" to payload.powertrain.apiValue,
-                "estimatedMassKg" to sanitizedMassKg,
-                "demoMode" to payload.demoMode,
-                "ecoDrivingScore" to report.tripSummary.ecoDrivingScore.coerceIn(0, 100),
-                "roadQualityIndex" to report.tripSummary.roadQualityIndex.coerceIn(0, 100),
-                "filteredFalsePositivesCount" to report.tripSummary.filteredFalsePositivesCount.coerceIn(0, 10000),
-                "brakePm25Mg" to report.nonExhaustEmissionsMg.brakePm25Mg.coerceAtLeast(0.0),
-                "brakePm10Mg" to report.nonExhaustEmissionsMg.brakePm10Mg.coerceAtLeast(0.0),
-                "tirePm25Mg" to report.nonExhaustEmissionsMg.tirePm25Mg.coerceAtLeast(0.0),
-                "tirePm10Mg" to report.nonExhaustEmissionsMg.tirePm10Mg.coerceAtLeast(0.0),
-                "resuspendedDustPm10Mg" to report.nonExhaustEmissionsMg.resuspendedDustPm10Mg.coerceAtLeast(0.0),
-                "totalPmMg" to report.nonExhaustEmissionsMg.totalPmMg.coerceAtLeast(0.0),
-                "evVsIceComparisonNote" to report.nonExhaustEmissionsMg.evVsIceComparisonNote.ifBlank { "No comparison available." }.take(600),
-                "tripBrakeWearPercent" to report.vehicleWearAndMaintenance.tripBrakeWearPercent.coerceIn(0.0, 100.0),
-                "tripTireWearPercent" to report.vehicleWearAndMaintenance.tripTireWearPercent.coerceIn(0.0, 100.0),
-                "inspectionRequired" to report.vehicleWearAndMaintenance.inspectionRequired,
-                "safeMaintenanceAdvisory" to report.vehicleWearAndMaintenance.safeMaintenanceAdvisory.ifBlank { "Schedule inspection at a certified service center." }.take(600),
-                "ecoSpeedRecommendations" to sanitizedEcoTips,
-                "upcomingRoadHazardWarnings" to sanitizedWarnings,
-                "hotspotCount" to tickets.size,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+            val tripData = buildMap<String, Any> {
+                put("userId", uid)
+                put("city", sanitizedCity)
+                put("corridor", sanitizedCorridor)
+                put("distanceKm", sanitizedDistanceKm)
+                put("vehicleClass", sanitizedVehicleClass)
+                put("powertrain", payload.powertrain.apiValue)
+                put("estimatedMassKg", sanitizedMassKg)
+                put("demoMode", payload.demoMode)
+                put("ecoDrivingScore", report.tripSummary.ecoDrivingScore.coerceIn(0, 100))
+                put("roadQualityIndex", report.tripSummary.roadQualityIndex.coerceIn(0, 100))
+                put("filteredFalsePositivesCount", report.tripSummary.filteredFalsePositivesCount.coerceIn(0, 10000))
+                put("brakePm25Mg", report.nonExhaustEmissionsMg.brakePm25Mg.safeFiniteNonNegative())
+                put("brakePm10Mg", report.nonExhaustEmissionsMg.brakePm10Mg.safeFiniteNonNegative())
+                put("tirePm25Mg", report.nonExhaustEmissionsMg.tirePm25Mg.safeFiniteNonNegative())
+                put("tirePm10Mg", report.nonExhaustEmissionsMg.tirePm10Mg.safeFiniteNonNegative())
+                put("resuspendedDustPm10Mg", report.nonExhaustEmissionsMg.resuspendedDustPm10Mg.safeFiniteNonNegative())
+                put("totalPmMg", report.nonExhaustEmissionsMg.totalPmMg.safeFiniteNonNegative())
+                put("evVsIceComparisonNote", report.nonExhaustEmissionsMg.evVsIceComparisonNote.trim().ifBlank { "No comparison available." }.take(600))
+                put("tripBrakeWearPercent", report.vehicleWearAndMaintenance.tripBrakeWearPercent.safeFiniteNonNegative(100.0))
+                put("tripTireWearPercent", report.vehicleWearAndMaintenance.tripTireWearPercent.safeFiniteNonNegative(100.0))
+                put("inspectionRequired", report.vehicleWearAndMaintenance.inspectionRequired)
+                put("safeMaintenanceAdvisory", report.vehicleWearAndMaintenance.safeMaintenanceAdvisory.trim().ifBlank { "Schedule inspection at a certified service center." }.take(600))
+                put("ecoSpeedRecommendations", sanitizedEcoTips)
+                put("upcomingRoadHazardWarnings", sanitizedWarnings)
+                put("hotspotCount", tickets.size)
+                put("dissipatedKineticEnergyKj", report.dissipatedKineticEnergyKj.safeFiniteNonNegative())
+                if (aqi != null) {
+                    put("aqiValue", aqi.aqiValue.coerceIn(0, 2000))
+                    put("aqiCategory", aqi.categoryLabel.trim().take(80))
+                    put("ambientPm25UgM3", aqi.ambientPm25UgM3.safeFiniteNonNegative())
+                    put("aqiWeatherSummary", aqi.weatherSummary.trim().take(240))
+                    put("aqiHealthImpactNote", aqi.healthImpactNote.trim().take(600))
+                    put("aqiSourceAttribution", aqi.sourceAttribution.trim().take(240))
+                }
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
 
             val batch = db.batch()
             batch.set(tripRef, tripData)
 
             tickets.forEach { ticket ->
                 val hazardRef = db.collection("users").document(uid).collection("hazards").document()
+                val lat = if (ticket.lat.isFinite()) ticket.lat.coerceIn(-90.0, 90.0) else 0.0
+                val lng = if (ticket.lng.isFinite()) ticket.lng.coerceIn(-180.0, 180.0) else 0.0
                 val hazardData = mapOf(
                     "userId" to uid,
                     "tripId" to tripRef.id,
                     "corridor" to sanitizedCorridor,
-                    "hotspotId" to ticket.hotspotId.ifBlank { "HS-1" }.take(64),
-                    "lat" to ticket.lat.coerceIn(-90.0, 90.0),
-                    "lng" to ticket.lng.coerceIn(-180.0, 180.0),
-                    "locationLabel" to ticket.locationLabel.ifBlank { "Road Segment" }.take(160),
+                    "hotspotId" to ticket.hotspotId.trim().ifBlank { "HS-1" }.take(64),
+                    "lat" to lat,
+                    "lng" to lng,
+                    "locationLabel" to ticket.locationLabel.trim().ifBlank { "Road Segment" }.take(160),
                     "riskPriority" to ticket.riskPriority,
-                    "detectedDefectType" to ticket.detectedDefectType.ifBlank { "Surface Defect" }.take(160),
-                    "estimatedPm10SpikeMg" to ticket.estimatedPm10SpikeMg.coerceAtLeast(0.0),
-                    "recommendedAuthorityAction" to ticket.recommendedAuthorityAction.ifBlank { "Inspect road segment." }.take(400),
+                    "detectedDefectType" to ticket.detectedDefectType.trim().ifBlank { "Surface Defect" }.take(160),
+                    "estimatedPm10SpikeMg" to ticket.estimatedPm10SpikeMg.safeFiniteNonNegative(),
+                    "recommendedAuthorityAction" to ticket.recommendedAuthorityAction.trim().ifBlank { "Inspect road segment." }.take(400),
+                    "jurisdictionAgency" to ticket.jurisdictionAgency.trim().ifBlank { "JDA / JMC" }.take(32),
                     "status" to HazardStatus.OPEN.name,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -174,9 +265,23 @@ class TripRepository(
         return try {
             val uid = requireAuthorizedUserId(userId)
             require(tripId.isNotBlank()) { "Trip ID must not be blank." }
-            val docRef = db.collection("users").document(uid).collection("trips").document(tripId)
-            docPath = docRef.path
-            docRef.delete().await()
+            val userDoc = db.collection("users").document(uid)
+            val tripRef = userDoc.collection("trips").document(tripId)
+            docPath = tripRef.path
+
+            val linkedHazards = userDoc.collection("hazards")
+                .whereEqualTo("tripId", tripId)
+                .get()
+                .await()
+                .documents
+                .map { it.reference }
+
+            val allRefsToDelete = listOf(tripRef) + linkedHazards
+            allRefsToDelete.chunked(MAX_BATCH_DELETE_OPS).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { ref -> batch.delete(ref) }
+                batch.commit().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

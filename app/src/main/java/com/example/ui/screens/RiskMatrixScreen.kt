@@ -1,11 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddRoad
 import androidx.compose.material.icons.filled.CheckCircle
@@ -48,22 +48,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.HazardStatus
 import com.example.data.model.MunicipalHazardRecord
+import com.example.data.model.inferCivicJurisdictionAgency
 import com.example.navigation.AppLinks
 import com.example.ui.CloudFeedState
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.RiskDistributionChart
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RiskMatrixScreen(
     hazardsState: CloudFeedState<List<MunicipalHazardRecord>>,
     initialPriorityFilter: String? = null,
     onViewOnLiveMap: (MunicipalHazardRecord) -> Unit,
-    onAdvanceStatus: (MunicipalHazardRecord) -> Unit
+    onAdvanceStatus: (MunicipalHazardRecord) -> Unit,
+    onRetrySync: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf("ALL") }
+    var selectedAgency by remember { mutableStateOf("ALL") }
     val filters = listOf("ALL", "P1", "P2", "P3", "P4")
+    val agencies = listOf("ALL", "JDA", "JMC", "NHAI")
 
     LaunchedEffect(initialPriorityFilter) {
         if (!initialPriorityFilter.isNullOrBlank() && initialPriorityFilter in filters) {
@@ -88,7 +91,7 @@ fun RiskMatrixScreen(
                         .widthIn(max = 560.dp)
                         .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.WarningAmber,
@@ -101,14 +104,24 @@ fun RiskMatrixScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.error
                     )
+                    androidx.compose.material3.Button(
+                        onClick = onRetrySync,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Retry Cloud Sync")
+                    }
                 }
             }
 
             is CloudFeedState.Success -> {
                 val allHazards = hazardsState.data
-                val filtered = remember(allHazards, selectedFilter) {
-                    if (selectedFilter == "ALL") allHazards
-                    else allHazards.filter { it.riskPriority.contains(selectedFilter) }
+                val filtered = remember(allHazards, selectedFilter, selectedAgency) {
+                    allHazards.filter { h ->
+                        val priorityOk = selectedFilter == "ALL" || h.riskPriority.contains(selectedFilter)
+                        val agency = h.jurisdictionAgency.ifBlank { inferCivicJurisdictionAgency(h.locationLabel) }
+                        val agencyOk = selectedAgency == "ALL" || agency.contains(selectedAgency)
+                        priorityOk && agencyOk
+                    }
                 }
 
                 LazyColumn(
@@ -129,23 +142,44 @@ fun RiskMatrixScreen(
                     }
 
                     item {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            filters.forEach { tag ->
-                                FilterChip(
-                                    selected = selectedFilter == tag,
-                                    onClick = { selectedFilter = tag },
-                                    label = { Text(if (tag == "ALL") "All (${allHazards.size})" else tag) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    ),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("filter_chip_$tag")
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                filters.forEach { tag ->
+                                    FilterChip(
+                                        selected = selectedFilter == tag,
+                                        onClick = { selectedFilter = tag },
+                                        label = { Text(if (tag == "ALL") "All (${allHazards.size})" else tag) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("filter_chip_$tag")
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                agencies.forEach { agency ->
+                                    FilterChip(
+                                        selected = selectedAgency == agency,
+                                        onClick = { selectedAgency = agency },
+                                        label = { Text(if (agency == "ALL") "All Civic Agencies" else "Agency: $agency") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("agency_chip_$agency")
+                                    )
+                                }
                             }
                         }
                     }
@@ -171,7 +205,7 @@ fun RiskMatrixScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Detected potholes and severe braking hotspots appear here with P1–P4 SLAs.",
+                                    text = "Detected potholes and severe braking hotspots appear here routed to JDA, JMC, or NHAI.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -180,6 +214,9 @@ fun RiskMatrixScreen(
                     } else {
                         items(filtered, key = { it.id }) { hazard ->
                             val status = HazardStatus.fromRaw(hazard.status)
+                            val agency = hazard.jurisdictionAgency.ifBlank {
+                                inferCivicJurisdictionAgency(hazard.locationLabel)
+                            }
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -193,7 +230,23 @@ fun RiskMatrixScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        PriorityBadge(priority = hazard.riskPriority)
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            PriorityBadge(priority = hazard.riskPriority)
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                                shape = MaterialTheme.shapes.extraSmall
+                                            ) {
+                                                Text(
+                                                    text = agency,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                             shape = MaterialTheme.shapes.extraSmall
@@ -235,10 +288,12 @@ fun RiskMatrixScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
 
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         OutlinedButton(
                                             onClick = { onViewOnLiveMap(hazard) },

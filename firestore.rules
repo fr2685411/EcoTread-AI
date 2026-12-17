@@ -51,7 +51,7 @@ service cloud.firestore {
              data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 5000 &&
              data.vehicleClass is string && data.vehicleClass.size() >= 1 && data.vehicleClass.size() <= 60 &&
              isValidPowertrain(data.powertrain) &&
-             data.estimatedMassKg is int && data.estimatedMassKg >= 400 && data.estimatedMassKg <= 40000 &&
+             data.estimatedMassKg is int && data.estimatedMassKg >= 100 && data.estimatedMassKg <= 40000 &&
              data.demoMode is bool &&
              data.ecoDrivingScore is int && data.ecoDrivingScore >= 0 && data.ecoDrivingScore <= 100 &&
              data.roadQualityIndex is int && data.roadQualityIndex >= 0 && data.roadQualityIndex <= 100 &&
@@ -71,7 +71,14 @@ service cloud.firestore {
              (data.ecoSpeedRecommendations.size() == 0 || data.ecoSpeedRecommendations[0] is string) &&
              data.upcomingRoadHazardWarnings is list && data.upcomingRoadHazardWarnings.size() <= 20 &&
              (data.upcomingRoadHazardWarnings.size() == 0 || data.upcomingRoadHazardWarnings[0] is string) &&
-             data.hotspotCount is int && data.hotspotCount >= 0 && data.hotspotCount <= 100;
+             data.hotspotCount is int && data.hotspotCount >= 0 && data.hotspotCount <= 100 &&
+             (!('dissipatedKineticEnergyKj' in data) || data.dissipatedKineticEnergyKj == null || (data.dissipatedKineticEnergyKj is number && data.dissipatedKineticEnergyKj >= 0)) &&
+             (!('aqiValue' in data) || data.aqiValue == null || (data.aqiValue is int && data.aqiValue >= 0 && data.aqiValue <= 2000)) &&
+             (!('aqiCategory' in data) || data.aqiCategory == null || (data.aqiCategory is string && data.aqiCategory.size() <= 80)) &&
+             (!('ambientPm25UgM3' in data) || data.ambientPm25UgM3 == null || (data.ambientPm25UgM3 is number && data.ambientPm25UgM3 >= 0)) &&
+             (!('aqiWeatherSummary' in data) || data.aqiWeatherSummary == null || (data.aqiWeatherSummary is string && data.aqiWeatherSummary.size() <= 240)) &&
+             (!('aqiHealthImpactNote' in data) || data.aqiHealthImpactNote == null || (data.aqiHealthImpactNote is string && data.aqiHealthImpactNote.size() <= 600)) &&
+             (!('aqiSourceAttribution' in data) || data.aqiSourceAttribution == null || (data.aqiSourceAttribution is string && data.aqiSourceAttribution.size() <= 240));
     }
 
     function isValidHazardRecord(data, userId) {
@@ -86,6 +93,7 @@ service cloud.firestore {
              data.detectedDefectType is string && data.detectedDefectType.size() >= 1 && data.detectedDefectType.size() <= 160 &&
              data.estimatedPm10SpikeMg is number && data.estimatedPm10SpikeMg >= 0 &&
              data.recommendedAuthorityAction is string && data.recommendedAuthorityAction.size() >= 1 && data.recommendedAuthorityAction.size() <= 400 &&
+             (!('jurisdictionAgency' in data) || data.jurisdictionAgency == null || (data.jurisdictionAgency is string && data.jurisdictionAgency.size() <= 32)) &&
              isValidHazardStatus(data.status);
     }
 
@@ -113,7 +121,9 @@ service cloud.firestore {
                          'totalPmMg', 'evVsIceComparisonNote', 'tripBrakeWearPercent',
                          'tripTireWearPercent', 'inspectionRequired', 'safeMaintenanceAdvisory',
                          'ecoSpeedRecommendations', 'upcomingRoadHazardWarnings',
-                         'hotspotCount', 'createdAt', 'updatedAt'
+                         'hotspotCount', 'dissipatedKineticEnergyKj', 'aqiValue',
+                         'aqiCategory', 'ambientPm25UgM3', 'aqiWeatherSummary',
+                         'aqiHealthImpactNote', 'aqiSourceAttribution', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTripRecord(incoming(), userId) &&
                        isValidTimestamp(incoming().createdAt) &&
@@ -139,8 +149,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'tripId', 'corridor', 'hotspotId', 'lat', 'lng',
                          'locationLabel', 'riskPriority', 'detectedDefectType',
-                         'estimatedPm10SpikeMg', 'recommendedAuthorityAction', 'status',
-                         'createdAt', 'updatedAt'
+                         'estimatedPm10SpikeMg', 'recommendedAuthorityAction',
+                         'jurisdictionAgency', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidHazardRecord(incoming(), userId) &&
                        isValidTimestamp(incoming().createdAt) &&

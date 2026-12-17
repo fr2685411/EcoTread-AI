@@ -524,10 +524,9 @@ fun AccountCenterSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = !isWorking) {
+                                onSwitchToGuestMode()
                                 onDismiss()
-                                signOut(credentialManager = credentialManager, scope = scope) {
-                                    onSwitchToGuestMode()
-                                }
+                                signOut(credentialManager = credentialManager, scope = scope)
                             }
                             .testTag("switch_to_guest_profile_row")
                     ) {

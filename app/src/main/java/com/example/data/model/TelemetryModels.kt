@@ -7,16 +7,19 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.max
 
 enum class PowertrainType(
     val apiValue: String,
     val displayLabel: String,
-    val defaultMassKg: Int
+    val defaultMassKg: Int,
+    val defaultRegenFactor: Double,
+    val defaultTireMultiplier: Double
 ) {
-    ICE_PETROL("ICE_PETROL", "ICE Petrol", 1620),
-    ICE_DIESEL("ICE_DIESEL", "ICE Diesel", 1780),
-    HYBRID("HYBRID", "Hybrid", 1740),
-    EV("EV", "Electric (EV)", 1960);
+    ICE_PETROL("ICE_PETROL", "ICE Petrol", 1620, 0.0, 1.0),
+    ICE_DIESEL("ICE_DIESEL", "ICE Diesel", 1780, 0.0, 1.05),
+    HYBRID("HYBRID", "Hybrid", 1740, 0.65, 1.06),
+    EV("EV", "Electric (EV)", 1960, 0.72, 1.20);
 
     companion object {
         fun fromRaw(raw: String?): PowertrainType =
@@ -47,7 +50,10 @@ data class VehicleProfile(
     val engineSpec: String = "1199 cc Turbocharged Revotron",
     val powerLabel: String = "118 bhp @ 5500 rpm",
     val torqueNm: Int = 170,
-    val previousCumulativeBrakeWearPercent: Double = 42.0
+    val regenBrakingFactor: Double = 0.0,
+    val tireWearMultiplier: Double = 1.0,
+    val previousCumulativeBrakeWearPercent: Double = 42.0,
+    val previousCumulativeTireWearPercent: Double = 36.0
 )
 
 data class TelemetryEvent(
@@ -74,6 +80,33 @@ data class TelemetryEvent(
     }
 }
 
+object PhysicsEmissionMath {
+    /**
+     * Computes dissipated braking kinetic energy in kilojoules:
+     * E = 0.5 * m * (v_start^2 - v_end^2), where v is converted from km/h to m/s.
+     */
+    fun computeBrakingEnergyDropKj(
+        massKg: Int,
+        speedBeforeKmh: Double,
+        speedAfterKmh: Double
+    ): Double {
+        if (speedBeforeKmh <= speedAfterKmh) return 0.0
+        val vStartMs = speedBeforeKmh / 3.6
+        val vEndMs = max(0.0, speedAfterKmh) / 3.6
+        val joules = 0.5 * massKg * ((vStartMs * vStartMs) - (vEndMs * vEndMs))
+        return max(0.0, joules / 1000.0)
+    }
+
+    fun computeTotalTripDissipatedKj(payload: TripTelemetryPayload): Double =
+        payload.telemetryEvents.sumOf { evt ->
+            computeBrakingEnergyDropKj(
+                massKg = payload.estimatedMassKg,
+                speedBeforeKmh = evt.speedBeforeKmh,
+                speedAfterKmh = evt.speedAfterKmh
+            )
+        }
+}
+
 data class TripTelemetryPayload(
     val city: String,
     val corridor: String,
@@ -86,20 +119,32 @@ data class TripTelemetryPayload(
     val demoMode: Boolean,
     val engineSpec: String = "",
     val powerLabel: String = "",
-    val torqueNm: Int = 0
+    val torqueNm: Int = 0,
+    val regenBrakingFactor: Double = powertrain.defaultRegenFactor,
+    val tireWearMultiplier: Double = powertrain.defaultTireMultiplier,
+    val previousCumulativeTireWearPercent: Double = 36.0,
+    val modeLabel: String = if (demoMode) "Jaipur Corridor Replay" else "Live Sensor Drive"
 ) {
+    val totalDissipatedKineticEnergyKj: Double
+        get() = PhysicsEmissionMath.computeTotalTripDissipatedKj(this)
+
     fun toPromptJson(): String {
         val metadata = JSONObject().apply {
             put("city", city)
             put("corridor", corridor)
+            put("mode", modeLabel)
             put("distance_km", distanceKm)
             put("vehicle_class", vehicleClass)
             put("powertrain", powertrain.apiValue)
             put("estimated_mass_kg", estimatedMassKg)
+            put("regen_braking_factor", regenBrakingFactor)
+            put("tire_wear_multiplier", tireWearMultiplier)
+            put("dissipated_kinetic_energy_kj", String.format(java.util.Locale.US, "%.2f", totalDissipatedKineticEnergyKj).toDouble())
             if (engineSpec.isNotBlank()) put("engine_or_battery", engineSpec)
             if (powerLabel.isNotBlank()) put("power_output", powerLabel)
             if (torqueNm > 0) put("torque_nm", torqueNm)
             put("previous_cumulative_brake_wear_percent", previousCumulativeBrakeWearPercent)
+            put("previous_cumulative_tire_wear_percent", previousCumulativeTireWearPercent)
         }
         val eventsArray = JSONArray().apply {
             telemetryEvents.forEach { put(it.toJsonObject()) }
@@ -121,7 +166,11 @@ object JaipurDemoPreset {
             powertrain = profile.powertrain,
             estimatedMassKg = profile.estimatedMassKg,
             previousCumulativeBrakeWearPercent = profile.previousCumulativeBrakeWearPercent,
+            previousCumulativeTireWearPercent = profile.previousCumulativeTireWearPercent,
+            regenBrakingFactor = profile.regenBrakingFactor,
+            tireWearMultiplier = profile.tireWearMultiplier,
             demoMode = true,
+            modeLabel = "Jaipur Corridor Replay",
             engineSpec = profile.engineSpec,
             powerLabel = profile.powerLabel,
             torqueNm = profile.torqueNm,
@@ -210,16 +259,58 @@ data class MunicipalRiskTicket(
     val riskPriority: String,
     val detectedDefectType: String,
     val estimatedPm10SpikeMg: Double,
-    val recommendedAuthorityAction: String
+    val recommendedAuthorityAction: String,
+    val jurisdictionAgency: String = inferCivicJurisdictionAgency(locationLabel)
 )
+
+data class LocalAqiContext(
+    val city: String = "Jaipur, Rajasthan",
+    val aqiValue: Int = 0,
+    val categoryLabel: String = "Unavailable",
+    val ambientPm25UgM3: Double = 0.0,
+    val weatherSummary: String = "",
+    val healthImpactNote: String = "",
+    val sourceAttribution: String = "Google Search Grounding"
+)
+
+data class CumulativeWearSummary(
+    val baselineBrakeWearPercent: Double = 42.0,
+    val baselineTireWearPercent: Double = 36.0,
+    val loggedTripsCount: Int = 0,
+    val addedBrakeWearPercent: Double = 0.0,
+    val addedTireWearPercent: Double = 0.0,
+    val totalDissipatedEnergyKj: Double = 0.0
+) {
+    val currentBrakeWearPercent: Double
+        get() = (baselineBrakeWearPercent + addedBrakeWearPercent).coerceIn(0.0, 100.0)
+    val currentTireWearPercent: Double
+        get() = (baselineTireWearPercent + addedTireWearPercent).coerceIn(0.0, 100.0)
+    val inspectionAlertActive: Boolean
+        get() = currentBrakeWearPercent >= 75.0 || currentTireWearPercent >= 70.0
+}
 
 data class En237AnalysisReport(
     val tripSummary: TripSummary,
     val nonExhaustEmissionsMg: NonExhaustEmissionsMg,
     val vehicleWearAndMaintenance: VehicleWearAndMaintenance,
     val driverCoachAndHazardAlerts: DriverCoachAndHazardAlerts,
-    val municipalAuthorityRiskMatrix: List<MunicipalRiskTicket>
+    val municipalAuthorityRiskMatrix: List<MunicipalRiskTicket>,
+    val dissipatedKineticEnergyKj: Double = 0.0,
+    val localAqiContext: LocalAqiContext? = null
 )
+
+fun inferCivicJurisdictionAgency(locationOrCorridor: String): String {
+    val lower = locationOrCorridor.lowercase(java.util.Locale.US)
+    return when {
+        "nh-" in lower || "nh48" in lower || "highway" in lower || "expressway" in lower || "bypass" in lower || "bhankrota" in lower ->
+            "NHAI"
+        "tonk road" in lower || "jln" in lower || "flyover" in lower || "arterial" in lower || "durgapura" in lower || "ring road" in lower || "mod" in lower ->
+            "JDA"
+        "sector" in lower || "ward" in lower || "colony" in lower || "nagar" in lower || "market" in lower || "bazar" in lower ->
+            "JMC"
+        else -> "JDA / JMC"
+    }
+}
 
 fun parseEn237Report(rawJson: String): En237AnalysisReport {
     val root = JSONObject(rawJson)
@@ -276,15 +367,19 @@ fun parseEn237Report(rawJson: String): En237AnalysisReport {
             rawPriority.contains("P3") -> "MODERATE (P3)"
             else -> "LOW (P4)"
         }
+        val locLabel = item.optString("location_label", "Corridor Segment").ifBlank { "Corridor Segment" }.take(150)
+        val rawAgency = item.optString("jurisdiction_agency", "").trim()
+        val agency = rawAgency.ifBlank { inferCivicJurisdictionAgency(locLabel) }.take(24)
         MunicipalRiskTicket(
             hotspotId = item.optString("hotspot_id", "HS-${idx + 1}").ifBlank { "HS-${idx + 1}" }.take(60),
             lat = item.optDouble("lat", 0.0).coerceIn(-90.0, 90.0),
             lng = item.optDouble("lng", 0.0).coerceIn(-180.0, 180.0),
-            locationLabel = item.optString("location_label", "Corridor Segment").ifBlank { "Corridor Segment" }.take(150),
+            locationLabel = locLabel,
             riskPriority = normalizedPriority,
             detectedDefectType = item.optString("detected_defect_type", "Road Surface Anomaly").ifBlank { "Road Surface Anomaly" }.take(150),
             estimatedPm10SpikeMg = item.optDouble("estimated_pm10_spike_mg", 0.0).coerceAtLeast(0.0),
-            recommendedAuthorityAction = item.optString("recommended_authority_action", "Inspect segment").ifBlank { "Inspect segment" }.take(380)
+            recommendedAuthorityAction = item.optString("recommended_authority_action", "Inspect segment").ifBlank { "Inspect segment" }.take(380),
+            jurisdictionAgency = agency
         )
     }
 
@@ -326,6 +421,13 @@ data class TripRecord(
     val ecoSpeedRecommendations: List<String> = emptyList(),
     val upcomingRoadHazardWarnings: List<String> = emptyList(),
     val hotspotCount: Long = 0L,
+    val dissipatedKineticEnergyKj: Double = 0.0,
+    val aqiValue: Long = 0L,
+    val aqiCategory: String = "",
+    val ambientPm25UgM3: Double = 0.0,
+    val aqiWeatherSummary: String = "",
+    val aqiHealthImpactNote: String = "",
+    val aqiSourceAttribution: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -364,9 +466,22 @@ data class TripRecord(
                     riskPriority = it.riskPriority,
                     detectedDefectType = it.detectedDefectType,
                     estimatedPm10SpikeMg = it.estimatedPm10SpikeMg,
-                    recommendedAuthorityAction = it.recommendedAuthorityAction
+                    recommendedAuthorityAction = it.recommendedAuthorityAction,
+                    jurisdictionAgency = it.jurisdictionAgency.ifBlank { inferCivicJurisdictionAgency(it.locationLabel) }
                 )
-            }
+            },
+            dissipatedKineticEnergyKj = dissipatedKineticEnergyKj,
+            localAqiContext = if (aqiCategory.isNotBlank() || aqiValue > 0L) {
+                LocalAqiContext(
+                    city = city,
+                    aqiValue = aqiValue.toInt(),
+                    categoryLabel = aqiCategory.ifBlank { "Live Local AQI" },
+                    ambientPm25UgM3 = ambientPm25UgM3,
+                    weatherSummary = aqiWeatherSummary,
+                    healthImpactNote = aqiHealthImpactNote,
+                    sourceAttribution = aqiSourceAttribution.ifBlank { "Google Search Grounding" }
+                )
+            } else null
         )
 }
 
@@ -385,6 +500,7 @@ data class MunicipalHazardRecord(
     val detectedDefectType: String = "",
     val estimatedPm10SpikeMg: Double = 0.0,
     val recommendedAuthorityAction: String = "",
+    val jurisdictionAgency: String = "",
     val status: String = HazardStatus.OPEN.name,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

@@ -16,15 +16,15 @@ const [emulatorHost, emulatorPortStr] = (
 ).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
-function validTripPayload(uid, created) {
+function validTripPayload(uid, created, overrides = {}) {
   return {
     userId: uid,
     city: "Jaipur, Rajasthan",
     corridor: "Tonk Road to JLN Marg via Malviya Nagar",
     distanceKm: 8.4,
-    vehicleClass: "Mid-Size SUV",
+    vehicleClass: "Tata Nexon Fearless 1.2L Turbo",
     powertrain: "ICE_PETROL",
-    estimatedMassKg: 1620,
+    estimatedMassKg: 1405,
     demoMode: true,
     ecoDrivingScore: 68,
     roadQualityIndex: 52,
@@ -51,10 +51,26 @@ function validTripPayload(uid, created) {
     hotspotCount: 2,
     createdAt: created,
     updatedAt: created,
+    ...overrides,
   };
 }
 
-function validHazardPayload(uid, tripId, created) {
+function validFullTurn11TripPayload(uid, created) {
+  return validTripPayload(uid, created, {
+    vehicleClass: "Royal Enfield Classic 350",
+    powertrain: "ICE_PETROL",
+    estimatedMassKg: 170,
+    dissipatedKineticEnergyKj: 192.5,
+    aqiValue: 164,
+    aqiCategory: "Moderate",
+    ambientPm25UgM3: 68.4,
+    aqiWeatherSummary: "29C, NW breeze 9 km/h, 42% humidity",
+    aqiHealthImpactNote: "Elevated ambient PM2.5 in Jaipur makes brake/tire dust reduction impactful.",
+    aqiSourceAttribution: "aqicn.org · weather.com",
+  });
+}
+
+function validHazardPayload(uid, tripId, created, overrides = {}) {
   return {
     userId: uid,
     tripId: tripId,
@@ -67,9 +83,11 @@ function validHazardPayload(uid, tripId, created) {
     detectedDefectType: "Severe Pothole + Emergency Braking",
     estimatedPm10SpikeMg: 18.4,
     recommendedAuthorityAction: "Immediate 48-hour patch repair and warning signage.",
+    jurisdictionAgency: "JDA",
     status: "OPEN",
     createdAt: created,
     updatedAt: created,
+    ...overrides,
   };
 }
 
@@ -108,19 +126,31 @@ test("Unauthenticated user cannot read or write trips or hazards", async () => {
   );
 });
 
-test("Owner can atomically create TripRecord and linked MunicipalHazardRecord in batch", async () => {
+test("Owner can atomically create legacy and full EN2-37 TripRecord + MunicipalHazardRecord in batch and query sorted feeds", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const ts = new Date(Date.now() - 2000);
+  const ts1 = new Date(Date.now() - 5000);
+  const ts2 = new Date(Date.now() - 2000);
 
-  const batch = aliceDb.batch();
-  const tripRef = aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_1");
-  const hazardRef = aliceDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_1");
-  batch.set(tripRef, validTripPayload(ALICE_UID, ts));
-  batch.set(hazardRef, validHazardPayload(ALICE_UID, "trip_1", ts));
-  await assertSucceeds(batch.commit());
+  const batch1 = aliceDb.batch();
+  batch1.set(aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_1"), validTripPayload(ALICE_UID, ts1));
+  batch1.set(aliceDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_1"), validHazardPayload(ALICE_UID, "trip_1", ts1));
+  await assertSucceeds(batch1.commit());
 
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("trips").get());
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("hazards").get());
+  const batch2 = aliceDb.batch();
+  batch2.set(aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_2"), validFullTurn11TripPayload(ALICE_UID, ts2));
+  batch2.set(aliceDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_2"), validHazardPayload(ALICE_UID, "trip_2", ts2, { jurisdictionAgency: "NHAI" }));
+  await assertSucceeds(batch2.commit());
+
+  // Mirror TripRepository queries: orderBy("createdAt", DESCENDING) & where("tripId", "==", ...)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("trips").orderBy("createdAt", "desc").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("hazards").orderBy("createdAt", "desc").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("hazards").where("tripId", "==", "trip_1").get()
+  );
 });
 
 test("Owner can update hazard status until RESOLVED, then terminal lock blocks further updates", async () => {
@@ -128,7 +158,7 @@ test("Owner can update hazard status until RESOLVED, then terminal lock blocks f
   const created = new Date(Date.now() - 10000);
 
   const batch = aliceDb.batch();
-  batch.set(aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_1"), validTripPayload(ALICE_UID, created));
+  batch.set(aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_1"), validFullTurn11TripPayload(ALICE_UID, created));
   batch.set(aliceDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_1"), validHazardPayload(ALICE_UID, "trip_1", created));
   await assertSucceeds(batch.commit());
 
@@ -140,7 +170,22 @@ test("Owner can update hazard status until RESOLVED, then terminal lock blocks f
   await assertFails(hazRef.update({ status: "OPEN", updatedAt: new Date(Date.now() - 500) }));
 });
 
-test("Rejects orphan hazard without parent trip, ghost fields, or @DocumentId id injection", async () => {
+test("Owner can batch-delete trip and linked hazards cleanly", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  const createBatch = aliceDb.batch();
+  createBatch.set(aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_del"), validFullTurn11TripPayload(ALICE_UID, created));
+  createBatch.set(aliceDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_del"), validHazardPayload(ALICE_UID, "trip_del", created));
+  await assertSucceeds(createBatch.commit());
+
+  const deleteBatch = aliceDb.batch();
+  deleteBatch.delete(aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_del"));
+  deleteBatch.delete(aliceDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_del"));
+  await assertSucceeds(deleteBatch.commit());
+});
+
+test("Rejects orphan hazard, ghost fields, @DocumentId id injection, out-of-range mass/AQI, and future timestamps", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const ts = new Date(Date.now() - 1000);
 
@@ -150,11 +195,29 @@ test("Rejects orphan hazard without parent trip, ghost fields, or @DocumentId id
   );
 
   // Shadow/ghost field 'id' rejected
-  const badTrip = validTripPayload(ALICE_UID, ts);
-  badTrip.id = "trip_bad";
+  const badTripId = validTripPayload(ALICE_UID, ts, { id: "trip_bad" });
   await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_bad").set(badTrip)
+    aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_bad").set(badTripId)
   );
+
+  // Out-of-bounds mass (< 100 kg) rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_mass_low").set(validTripPayload(ALICE_UID, ts, { estimatedMassKg: 40 }))
+  );
+
+  // Out-of-bounds AQI (> 2000) rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_aqi_high").set(validTripPayload(ALICE_UID, ts, { aqiValue: 9999 }))
+  );
+
+  // Oversized jurisdictionAgency (> 32 chars) rejected
+  const batchBadAgency = aliceDb.batch();
+  batchBadAgency.set(aliceDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_ag"), validTripPayload(ALICE_UID, ts));
+  batchBadAgency.set(
+    aliceDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_ag"),
+    validHazardPayload(ALICE_UID, "trip_ag", ts, { jurisdictionAgency: "X".repeat(33) })
+  );
+  await assertFails(batchBadAgency.commit());
 
   // Future timestamp rejected
   await assertFails(
@@ -162,17 +225,18 @@ test("Rejects orphan hazard without parent trip, ghost fields, or @DocumentId id
   );
 });
 
-test("Cross-user isolation: Bob cannot read, write, or update Alice's trips or hazards", async () => {
+test("Cross-user isolation: Bob cannot read, write, update, or delete Alice's trips or hazards", async () => {
   const created = new Date(Date.now() - 5000);
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
-    await db.collection("users").doc(ALICE_UID).collection("trips").doc("trip_a").set(validTripPayload(ALICE_UID, created));
+    await db.collection("users").doc(ALICE_UID).collection("trips").doc("trip_a").set(validFullTurn11TripPayload(ALICE_UID, created));
     await db.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_a").set(validHazardPayload(ALICE_UID, "trip_a", created));
   });
 
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("trips").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_a").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("trips").doc("trip_a").delete());
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("hazards").doc("haz_a").update({
       status: "DISPATCHED",

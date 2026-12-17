@@ -2,7 +2,11 @@ package com.example.data.ai
 
 import android.util.Log
 import com.example.data.model.En237AnalysisReport
+import com.example.data.model.IndianVehicleSpec
+import com.example.data.model.LocalAqiContext
+import com.example.data.model.PowertrainType
 import com.example.data.model.TripTelemetryPayload
+import com.example.data.model.VehicleSegment
 import com.example.data.model.parseEn237Report
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -12,18 +16,23 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 
 private const val TAG = "En237AiEngine"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val SEARCH_TIMEOUT_MS = 20_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -53,12 +62,13 @@ private val EN237_SYSTEM_INSTRUCTION = content {
            - Distinguish isolated single bumps (likely speed breakers) from repeated or high-velocity vertical jolts (Z-axis > 3.5 m/s² at speeds > 15 km/h) indicating road surface defects.
 
         2. Non-Exhaust Particulate Emission Modeling (PM2.5 & PM10 in milligrams):
-           - Brake Wear PM: Proportional to kinetic energy dissipated during friction braking: E = 0.5 * mass_kg * (v_start² - v_end²). Apply higher emission multipliers for hard braking (> 3.0 m/s²). If powertrain is EV or Hybrid, reduce friction brake PM by 65–75% due to regenerative braking.
-           - Tire Wear PM: Scales with vehicle mass, trip distance, lateral cornering forces (|X-axis| > 2.0 m/s²), and rough road surface friction (Z-axis roughness). Increase tire PM by ~20% for EVs due to higher battery curb weight.
+           - Brake Wear PM: Proportional to kinetic energy dissipated during friction braking: E = 0.5 * mass_kg * (v_start² - v_end²). Apply higher emission multipliers for hard braking (> 3.0 m/s²). If powertrain is EV or Hybrid, reduce friction brake PM by 65–75% due to regenerative braking (`regen_braking_factor`).
+           - Tire Wear PM: Scales with vehicle mass, trip distance, `tire_wear_multiplier`, lateral cornering forces (|X-axis| > 2.0 m/s²), and rough road surface friction (Z-axis roughness). Increase tire PM by ~20% for EVs due to higher battery curb weight.
            - Resuspended Road Dust: Scales with speed and road surface roughness index.
 
         3. Cumulative Brake & Tire Wear Estimation (Safety-First):
            - Estimate incremental brake pad and tire wear percentage for this trip based on dissipated energy and distance.
+           - Consider `previous_cumulative_brake_wear_percent` and `previous_cumulative_tire_wear_percent`: flag `inspection_required = true` when thresholds approach inspection limits (>= 70%).
            - NEVER claim brakes are guaranteed safe and NEVER provide DIY mechanical repair steps. Always advise professional inspection at a certified service center when wear thresholds or braking efficiency drift are detected.
 
         4. Driver Hazard Advisories & Municipal Authority Risk Matrix:
@@ -69,7 +79,14 @@ private val EN237_SYSTEM_INSTRUCTION = content {
              * MODERATE (P3): Minor surface roughness (2.5–4.0 m/s²) on lower-speed roads -> Routine quarterly maintenance queue.
              * LOW (P4): Single isolated bump or unconfirmed anomaly -> Monitor until crowd-verified by multiple trips.
 
-        5. Tone & Localization:
+        5. Automated Civic Jurisdiction Routing (`jurisdiction_agency`):
+           - Route repair tickets directly to the responsible agency based on corridor/location:
+             * "JDA" for arterial corridors, main avenues, flyovers, ring roads (e.g., Tonk Road, JLN Marg, Durgapura Flyover).
+             * "JMC" for internal ward streets, residential sectors, colonies, local markets (e.g., Malviya Nagar Sector, ward lanes).
+             * "NHAI" for national highways, bypasses, expressways (e.g., NH-48, Bhankrota bypass).
+             * "JDA / JMC" when unclassified municipal road.
+
+        6. Tone & Localization:
            - Keep eco-driving speed coaching and driver safety warnings clear, calm, actionable, and tailored to the logged corridor names/coordinates.
         """.trimIndent()
     )
@@ -125,6 +142,9 @@ private val EN237_RESPONSE_SCHEMA = Schema.obj(
                     "risk_priority" to Schema.enumeration(
                         values = listOf("CRITICAL (P1)", "HIGH (P2)", "MODERATE (P3)", "LOW (P4)")
                     ),
+                    "jurisdiction_agency" to Schema.enumeration(
+                        values = listOf("JDA", "JMC", "NHAI", "JDA / JMC")
+                    ),
                     "detected_defect_type" to Schema.string(),
                     "estimated_pm10_spike_mg" to Schema.double(),
                     "recommended_authority_action" to Schema.string()
@@ -145,11 +165,25 @@ class En237AiEngine {
         }
     }
 
+    private fun buildSearchConfig(level: ThinkingLevel) = generationConfig {
+        maxOutputTokens = 1536
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
     private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = buildConfig(level),
             systemInstruction = EN237_SYSTEM_INSTRUCTION
+        )
+
+    private fun createSearchModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = buildSearchConfig(level),
+            tools = listOf(Tool.googleSearch())
         )
 
     private val primaryModel by lazy {
@@ -158,6 +192,14 @@ class En237AiEngine {
 
     private val fallbackModel by lazy {
         createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    private val primarySearchModel by lazy {
+        createSearchModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackSearchModel by lazy {
+        createSearchModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -176,13 +218,17 @@ class En237AiEngine {
     }
 
     private suspend fun <T> runWithFallback(
+        primary: GenerativeModel = primaryModel,
+        fallback: GenerativeModel = fallbackModel,
+        primaryTimeoutMs: Long = PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs: Long = FALLBACK_TIMEOUT_MS,
         block: suspend (GenerativeModel, Boolean) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel, false) }
+            return withTimeout(primaryTimeoutMs) { block(primary, false) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -191,18 +237,26 @@ class En237AiEngine {
             }
             Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel, true) }
+        return withTimeout(fallbackTimeoutMs) { block(fallback, true) }
     }
 
     suspend fun analyzeTrip(
         payload: TripTelemetryPayload,
         onStatusUpdate: (String) -> Unit
-    ): En237AnalysisReport {
+    ): En237AnalysisReport = coroutineScope {
         val promptText = payload.toPromptJson()
+        val aqiDeferred = async {
+            fetchGroundedCityAqi(
+                city = payload.city,
+                corridor = payload.corridor,
+                dissipatedEnergyKj = payload.totalDissipatedKineticEnergyKj
+            )
+        }
+
         val jsonString = runWithFallback { model, isFallback ->
             onStatusUpdate(
-                if (isFallback) "Failover model active: computing PM2.5 & road risk matrix..."
-                else "Running EN2-37 physics & particulate dispersion model..."
+                if (isFallback) "Failover model active: computing PM2.5, AQI & road risk matrix..."
+                else "Running EN2-37 physics, particulate dispersion & live AQI lookup..."
             )
             val buffer = StringBuilder()
             var receivedOutput = false
@@ -223,6 +277,162 @@ class En237AiEngine {
             throw IllegalStateException("AI engine returned an empty response.")
         }
 
-        return parseEn237Report(jsonString)
+        val parsed = parseEn237Report(jsonString)
+        val aqiContext = aqiDeferred.await()
+        parsed.copy(
+            dissipatedKineticEnergyKj = payload.totalDissipatedKineticEnergyKj,
+            localAqiContext = aqiContext
+        )
+    }
+
+    suspend fun lookupCustomVehicleWithSearch(query: String): IndianVehicleSpec {
+        val cleanQuery = query.trim()
+        require(cleanQuery.length >= 2) { "Enter a valid vehicle model name to search." }
+
+        val prompt = """
+            Use Google Search to find the real technical specifications for this vehicle (Indian or global spec, preferring Indian market specs if available): "$cleanQuery".
+            Return ONLY a valid JSON object (no markdown fences, no commentary) with these exact keys:
+            {
+              "brand": "string",
+              "model": "string",
+              "variant": "string",
+              "segment": "HATCHBACK | SEDAN | SUV | MPV | EV | TWO_WHEELER | E_RICKSHAW",
+              "powertrain": "ICE_PETROL | ICE_DIESEL | HYBRID | EV",
+              "kerb_weight_kg": integer,
+              "engine_or_battery_spec": "string",
+              "power_output": "string",
+              "torque_nm": integer,
+              "tire_spec": "string",
+              "regen_efficiency_factor": number (0.0 for ICE, 0.55 to 0.80 for Hybrid/EV),
+              "tire_wear_multiplier": number (0.75 to 1.35 based on mass/vehicle type),
+              "regen_note": "short 1-sentence note on braking/tire wear physics for this model"
+            }
+        """.trimIndent()
+
+        val response = runWithFallback(
+            primary = primarySearchModel,
+            fallback = fallbackSearchModel,
+            primaryTimeoutMs = SEARCH_TIMEOUT_MS,
+            fallbackTimeoutMs = PRIMARY_TIMEOUT_MS
+        ) { model, _ ->
+            model.generateContent(prompt)
+        }
+
+        val rawText = response.text.orEmpty()
+        val json = extractJsonObject(rawText)
+        val brand = json.optString("brand", cleanQuery.substringBefore(" ")).ifBlank { "Custom" }
+        val model = json.optString("model", cleanQuery).ifBlank { cleanQuery }
+        val variant = json.optString("variant", "Web Verified").ifBlank { "Web Verified" }
+        val segmentRaw = json.optString("segment", "SEDAN").uppercase()
+        val segment = VehicleSegment.entries.firstOrNull { it.name == segmentRaw } ?: VehicleSegment.SEDAN
+        val ptRaw = json.optString("powertrain", "ICE_PETROL").uppercase()
+        val powertrain = PowertrainType.fromRaw(ptRaw)
+        val defaultMass = when (segment) {
+            VehicleSegment.TWO_WHEELER -> 135
+            VehicleSegment.E_RICKSHAW -> 340
+            VehicleSegment.HATCHBACK -> 960
+            else -> powertrain.defaultMassKg
+        }
+        val kerbWeight = json.optInt("kerb_weight_kg", defaultMass).coerceIn(75, 18000)
+        val regenFactor = json.optDouble("regen_efficiency_factor", powertrain.defaultRegenFactor).coerceIn(0.0, 0.85)
+        val tireMult = json.optDouble("tire_wear_multiplier", powertrain.defaultTireMultiplier).coerceIn(0.6, 1.6)
+        val groundingSources = extractGroundingSources(response)
+        val sourceNote = if (groundingSources.isNotEmpty()) {
+            " • Grounded via ${groundingSources.take(2).joinToString(", ")}"
+        } else {
+            " • Google Search Grounded"
+        }
+
+        return IndianVehicleSpec(
+            id = "custom_${(brand + "_" + model).lowercase().replace(Regex("[^a-z0-9]+"), "_").take(36)}",
+            brand = brand.take(36),
+            model = model.take(44),
+            variant = variant.take(40),
+            segment = segment,
+            powertrain = powertrain,
+            kerbWeightKg = kerbWeight,
+            engineOrBatterySpec = json.optString("engine_or_battery_spec", powertrain.displayLabel).ifBlank { powertrain.displayLabel }.take(64),
+            powerOutput = json.optString("power_output", "Standard Output").ifBlank { "Standard Output" }.take(44),
+            torqueNm = json.optInt("torque_nm", 140).coerceIn(10, 3000),
+            tireSpec = json.optString("tire_spec", "Standard Radial").ifBlank { "Standard Radial" }.take(40),
+            regenNote = (json.optString("regen_note", "Web-grounded non-exhaust telemetry calibration.") + sourceNote).take(220),
+            regenEfficiencyFactor = regenFactor,
+            tireWearMultiplier = tireMult,
+            isCustomGrounded = true
+        )
+    }
+
+    private suspend fun fetchGroundedCityAqi(
+        city: String,
+        corridor: String,
+        dissipatedEnergyKj: Double
+    ): LocalAqiContext? {
+        return try {
+            val cleanCity = city.ifBlank { "Jaipur, Rajasthan" }
+            val prompt = """
+                Use Google Search to check the latest live Air Quality Index (AQI), PM2.5 concentration (µg/m³), and current weather conditions in $cleanCity today.
+                Also give one concise sentence connecting a trip along "$corridor" (${String.format(java.util.Locale.US, "%.1f", dissipatedEnergyKj)} kJ braking energy dissipated) to local particulate pollution.
+                Return ONLY a valid JSON object (no markdown fences) with keys:
+                {
+                  "aqi_value": integer,
+                  "category": "Good | Satisfactory | Moderate | Poor | Very Poor | Severe",
+                  "ambient_pm25_ug_m3": number,
+                  "weather_summary": "short temperature/wind/humidity summary",
+                  "health_impact_note": "short 1-2 sentence local AQI & non-exhaust PM health impact note"
+                }
+            """.trimIndent()
+
+            val response = runWithFallback(
+                primary = primarySearchModel,
+                fallback = fallbackSearchModel,
+                primaryTimeoutMs = SEARCH_TIMEOUT_MS,
+                fallbackTimeoutMs = SEARCH_TIMEOUT_MS
+            ) { model, _ ->
+                model.generateContent(prompt)
+            }
+
+            val json = extractJsonObject(response.text.orEmpty())
+            val sources = extractGroundingSources(response)
+            val attribution = if (sources.isNotEmpty()) {
+                sources.take(2).joinToString(" · ")
+            } else {
+                "Google Search Grounding"
+            }
+
+            LocalAqiContext(
+                city = cleanCity,
+                aqiValue = json.optInt("aqi_value", 0).coerceIn(0, 2000),
+                categoryLabel = json.optString("category", "Moderate").ifBlank { "Moderate" }.take(60),
+                ambientPm25UgM3 = json.optDouble("ambient_pm25_ug_m3", 0.0).coerceAtLeast(0.0),
+                weatherSummary = json.optString("weather_summary", "").take(180),
+                healthImpactNote = json.optString("health_impact_note", "").take(480),
+                sourceAttribution = attribution.take(180)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Grounded local AQI lookup skipped due to transient error", e)
+            null
+        }
+    }
+
+    private fun extractGroundingSources(response: com.google.firebase.ai.type.GenerateContentResponse): List<String> {
+        val candidate = response.candidates.firstOrNull() ?: return emptyList()
+        val metadata = candidate.groundingMetadata ?: return emptyList()
+        return metadata.groundingChunks
+            .mapNotNull { chunk ->
+                chunk.web?.title?.takeIf { it.isNotBlank() }
+                    ?: chunk.web?.domain?.takeIf { it.isNotBlank() }
+            }
+            .distinct()
+    }
+
+    private fun extractJsonObject(raw: String): JSONObject {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) {
+            throw IllegalStateException("Search-grounded response did not contain valid structured specifications.")
+        }
+        return JSONObject(raw.substring(start, end + 1))
     }
 }

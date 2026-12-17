@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,12 +22,14 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,23 +60,56 @@ import com.example.data.model.IndianVehicleSpec
 import com.example.data.model.PowertrainType
 import com.example.data.model.VehicleProfile
 import com.example.data.model.VehicleSegment
+import com.example.ui.CustomVehicleLookupState
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VehicleGarageSheet(
     currentProfile: VehicleProfile,
+    customVehicles: List<IndianVehicleSpec> = emptyList(),
+    lookupState: CustomVehicleLookupState = CustomVehicleLookupState.Idle,
+    onLookupCustomVehicle: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (VehicleProfile) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
+    var customLookupInput by remember { mutableStateOf("") }
     var selectedSegment by remember { mutableStateOf(VehicleSegment.ALL) }
     var selectedBrand by remember { mutableStateOf("All") }
 
-    var selectedSpec by remember(currentProfile) {
-        mutableStateOf(IndianVehicleCatalog.findById(currentProfile.vehicleId))
+    val allCatalog = remember(customVehicles) {
+        (customVehicles + IndianVehicleCatalog.vehicles).distinctBy { it.id }
     }
+
+    var selectedSpec by remember(currentProfile, allCatalog) {
+        mutableStateOf(
+            allCatalog.firstOrNull { it.id == currentProfile.vehicleId }
+                ?: if (currentProfile.vehicleId.startsWith("custom_")) {
+                    IndianVehicleSpec(
+                        id = currentProfile.vehicleId,
+                        brand = currentProfile.vehicleClass.substringBefore(" "),
+                        model = currentProfile.vehicleClass.substringAfter(" ", currentProfile.vehicleClass),
+                        variant = "Web Verified",
+                        segment = VehicleSegment.SEDAN,
+                        powertrain = currentProfile.powertrain,
+                        kerbWeightKg = currentProfile.kerbWeightKg,
+                        engineOrBatterySpec = currentProfile.engineSpec,
+                        powerOutput = currentProfile.powerLabel,
+                        torqueNm = currentProfile.torqueNm,
+                        tireSpec = "Standard Radial",
+                        regenNote = "Search-grounded custom specification",
+                        regenEfficiencyFactor = currentProfile.regenBrakingFactor,
+                        tireWearMultiplier = currentProfile.tireWearMultiplier,
+                        isCustomGrounded = true
+                    )
+                } else {
+                    IndianVehicleCatalog.findById(currentProfile.vehicleId)
+                }
+        )
+    }
+
     var passengerCargoKg by remember(currentProfile) {
         mutableIntStateOf(currentProfile.passengerCargoKg)
     }
@@ -85,9 +119,20 @@ fun VehicleGarageSheet(
         mutableStateOf(currentProfile.previousCumulativeBrakeWearPercent.toString())
     }
 
-    val filteredVehicles = remember(searchQuery, selectedSegment, selectedBrand) {
+    LaunchedEffect(lookupState) {
+        if (lookupState is CustomVehicleLookupState.Success) {
+            selectedSpec = lookupState.spec
+            passengerCargoKg = when (lookupState.spec.segment) {
+                VehicleSegment.TWO_WHEELER -> 75
+                VehicleSegment.E_RICKSHAW -> 180
+                else -> 120
+            }
+        }
+    }
+
+    val filteredVehicles = remember(searchQuery, selectedSegment, selectedBrand, allCatalog) {
         val q = searchQuery.trim().lowercase()
-        IndianVehicleCatalog.vehicles.filter { v ->
+        allCatalog.filter { v ->
             val segMatch = selectedSegment == VehicleSegment.ALL || v.segment == selectedSegment
             val brandMatch = selectedBrand == "All" || v.brand == selectedBrand
             val queryMatch = q.isEmpty() ||
@@ -100,10 +145,10 @@ fun VehicleGarageSheet(
         }
     }
 
-    val effectiveCargo = if (selectedSpec.segment == VehicleSegment.TWO_WHEELER) {
-        passengerCargoKg.coerceIn(50, 160)
-    } else {
-        passengerCargoKg.coerceIn(0, 500)
+    val effectiveCargo = when (selectedSpec.segment) {
+        VehicleSegment.TWO_WHEELER -> passengerCargoKg.coerceIn(50, 160)
+        VehicleSegment.E_RICKSHAW -> passengerCargoKg.coerceIn(60, 400)
+        else -> passengerCargoKg.coerceIn(0, 500)
     }
     val totalMassKg = selectedSpec.kerbWeightKg + effectiveCargo
 
@@ -127,12 +172,12 @@ fun VehicleGarageSheet(
                 ) {
                     Column {
                         Text(
-                            text = "Indian Vehicle Garage",
+                            text = "Smart Indian Vehicle Garage",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${IndianVehicleCatalog.vehicles.size} verified models · Kerb mass, power & torque",
+                            text = "${allCatalog.size} models (EVs, Hybrids, 2Ws, E-Rickshaws) · Kerb mass, regen & tire load",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -185,10 +230,90 @@ fun VehicleGarageSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Tires: ${selectedSpec.tireSpec} · ${selectedSpec.regenNote}",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Regen Cut: ${(selectedSpec.regenEfficiencyFactor * 100).roundToInt()}% · Tire Stress: ${String.format("%.2f×", selectedSpec.tireWearMultiplier)} · Tires: ${selectedSpec.tireSpec}",
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        Text(
+                            text = selectedSpec.regenNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Custom Vehicle Lookup (Google Search Grounding)
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Public,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Unlisted Model? Search-Grounded Spec Lookup",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = customLookupInput,
+                                onValueChange = { customLookupInput = it.take(60) },
+                                label = { Text("e.g. Mahindra XEV 9e / Activa / BYD Seal") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("custom_vehicle_lookup_input")
+                            )
+                            FilledTonalButton(
+                                onClick = { onLookupCustomVehicle(customLookupInput) },
+                                enabled = lookupState !is CustomVehicleLookupState.Loading && customLookupInput.trim().length >= 2,
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .testTag("custom_vehicle_lookup_button")
+                            ) {
+                                if (lookupState is CustomVehicleLookupState.Loading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text("Search")
+                                }
+                            }
+                        }
+                        when (lookupState) {
+                            is CustomVehicleLookupState.Error -> {
+                                Text(
+                                    text = lookupState.message,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            is CustomVehicleLookupState.Success -> {
+                                Text(
+                                    text = "Loaded ${lookupState.spec.brand} ${lookupState.spec.model} (${lookupState.spec.kerbWeightKg} kg kerb) via Google Search.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            else -> Unit
+                        }
                     }
                 }
             }
@@ -198,7 +323,7 @@ fun VehicleGarageSheet(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it.take(40) },
-                    label = { Text("Search Tata, Maruti, Mahindra, Hyundai, EV...") },
+                    label = { Text("Filter Garage: E-Rickshaw, Activa, Nexon, EV...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -262,10 +387,10 @@ fun VehicleGarageSheet(
                     selected = isSelected,
                     onClick = {
                         selectedSpec = spec
-                        if (spec.segment == VehicleSegment.TWO_WHEELER && passengerCargoKg > 150) {
-                            passengerCargoKg = 75
-                        } else if (spec.segment != VehicleSegment.TWO_WHEELER && passengerCargoKg < 60) {
-                            passengerCargoKg = 120
+                        passengerCargoKg = when (spec.segment) {
+                            VehicleSegment.TWO_WHEELER -> 75
+                            VehicleSegment.E_RICKSHAW -> 180
+                            else -> if (passengerCargoKg < 60) 120 else passengerCargoKg
                         }
                     }
                 )
@@ -294,7 +419,11 @@ fun VehicleGarageSheet(
                     Slider(
                         value = effectiveCargo.toFloat(),
                         onValueChange = { passengerCargoKg = it.roundToInt() },
-                        valueRange = if (selectedSpec.segment == VehicleSegment.TWO_WHEELER) 50f..160f else 0f..500f
+                        valueRange = when (selectedSpec.segment) {
+                            VehicleSegment.TWO_WHEELER -> 50f..160f
+                            VehicleSegment.E_RICKSHAW -> 60f..400f
+                            else -> 0f..500f
+                        }
                     )
 
                     OutlinedTextField(
@@ -333,7 +462,8 @@ fun VehicleGarageSheet(
                                     passengerCargoKg = effectiveCargo,
                                     city = city.trim().ifBlank { "Jaipur, Rajasthan" },
                                     corridor = corridor.trim().ifBlank { "Live Urban Corridor" },
-                                    priorBrakeWearPercent = wear
+                                    priorBrakeWearPercent = wear,
+                                    priorTireWearPercent = currentProfile.previousCumulativeTireWearPercent
                                 )
                             )
                         },

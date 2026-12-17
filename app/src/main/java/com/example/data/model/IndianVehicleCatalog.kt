@@ -7,7 +7,8 @@ enum class VehicleSegment(val label: String) {
     SUV("SUV"),
     MPV("MPV"),
     EV("Electric"),
-    TWO_WHEELER("2W EV")
+    TWO_WHEELER("2-Wheeler"),
+    E_RICKSHAW("E-Rickshaw")
 }
 
 data class IndianVehicleSpec(
@@ -22,7 +23,20 @@ data class IndianVehicleSpec(
     val powerOutput: String,
     val torqueNm: Int,
     val tireSpec: String,
-    val regenNote: String
+    val regenNote: String,
+    val regenEfficiencyFactor: Double = when (powertrain) {
+        PowertrainType.EV -> 0.72
+        PowertrainType.HYBRID -> 0.65
+        else -> 0.0
+    },
+    val tireWearMultiplier: Double = when {
+        segment == VehicleSegment.TWO_WHEELER -> 0.78
+        segment == VehicleSegment.E_RICKSHAW -> 0.92
+        powertrain == PowertrainType.EV -> 1.20
+        kerbWeightKg >= 1750 -> 1.15
+        else -> 1.0
+    },
+    val isCustomGrounded: Boolean = false
 ) {
     val fullName: String
         get() = "$brand $model"
@@ -34,12 +48,13 @@ data class IndianVehicleSpec(
         passengerCargoKg: Int = 120,
         city: String = "Jaipur, Rajasthan",
         corridor: String = "Live Urban Corridor",
-        priorBrakeWearPercent: Double = 42.0
+        priorBrakeWearPercent: Double = 42.0,
+        priorTireWearPercent: Double = 36.0
     ): VehicleProfile {
-        val loadKg = if (segment == VehicleSegment.TWO_WHEELER) {
-            passengerCargoKg.coerceIn(45, 160)
-        } else {
-            passengerCargoKg.coerceIn(0, 600)
+        val loadKg = when (segment) {
+            VehicleSegment.TWO_WHEELER -> passengerCargoKg.coerceIn(45, 160)
+            VehicleSegment.E_RICKSHAW -> passengerCargoKg.coerceIn(60, 400)
+            else -> passengerCargoKg.coerceIn(0, 600)
         }
         return VehicleProfile(
             vehicleId = id,
@@ -53,7 +68,10 @@ data class IndianVehicleSpec(
             engineSpec = engineOrBatterySpec,
             powerLabel = powerOutput,
             torqueNm = torqueNm,
-            previousCumulativeBrakeWearPercent = priorBrakeWearPercent
+            regenBrakingFactor = regenEfficiencyFactor,
+            tireWearMultiplier = tireWearMultiplier,
+            previousCumulativeBrakeWearPercent = priorBrakeWearPercent,
+            previousCumulativeTireWearPercent = priorTireWearPercent
         )
     }
 }
@@ -779,6 +797,68 @@ object IndianVehicleCatalog {
             torqueNm = 26,
             tireSpec = "90/90-12 / 100/80-12",
             regenNote = "Magic Twist coasting regen cuts 2W brake dust while aluminum frame resists jolt."
+        ),
+        IndianVehicleSpec(
+            id = "honda_activa_6g",
+            brand = "Honda",
+            model = "Activa 6G",
+            variant = "Deluxe 110cc",
+            segment = VehicleSegment.TWO_WHEELER,
+            powertrain = PowertrainType.ICE_PETROL,
+            kerbWeightKg = 106,
+            engineOrBatterySpec = "109.51 cc eSP HET Petrol",
+            powerOutput = "7.7 bhp @ 8000 rpm",
+            torqueNm = 8,
+            tireSpec = "90/90-12 / 90/100-10",
+            regenNote = "India's highest-density urban scooter; CBS drum brakes shed fine dust at frequent signals."
+        ),
+        IndianVehicleSpec(
+            id = "hero_splendor_plus",
+            brand = "Hero",
+            model = "Splendor+",
+            variant = "XTEC 100cc",
+            segment = VehicleSegment.TWO_WHEELER,
+            powertrain = PowertrainType.ICE_PETROL,
+            kerbWeightKg = 112,
+            engineOrBatterySpec = "97.2 cc Air-Cooled i3S",
+            powerOutput = "7.9 bhp @ 8000 rpm",
+            torqueNm = 8,
+            tireSpec = "80/100-18",
+            regenNote = "Narrow 18-inch commuter tires produce ultra-low road dust resuspension."
+        ),
+
+        // E-Rickshaws (Last-Mile Urban Transit)
+        IndianVehicleSpec(
+            id = "mahindra_treo_yaari",
+            brand = "Mahindra",
+            model = "Treo Yaari",
+            variant = "L3 E-Rickshaw (3.69 kWh)",
+            segment = VehicleSegment.E_RICKSHAW,
+            powertrain = PowertrainType.EV,
+            kerbWeightKg = 365,
+            engineOrBatterySpec = "3.69 kWh 48V Li-ion + BLDC",
+            powerOutput = "2.0 kW electric",
+            torqueNm = 22,
+            tireSpec = "3.75-12",
+            regenNote = "Low-speed 25 km/h last-mile E-Rickshaw; frequent short stops cause moderate drum wear.",
+            regenEfficiencyFactor = 0.55,
+            tireWearMultiplier = 0.92
+        ),
+        IndianVehicleSpec(
+            id = "piaggio_ape_ecity",
+            brand = "Piaggio",
+            model = "Ape E-City",
+            variant = "FX Max L5M EV",
+            segment = VehicleSegment.E_RICKSHAW,
+            powertrain = PowertrainType.EV,
+            kerbWeightKg = 415,
+            engineOrBatterySpec = "8.0 kWh Fixed Li-ion + 5.4 kW",
+            powerOutput = "5.4 kW electric",
+            torqueNm = 29,
+            tireSpec = "4.00-8",
+            regenNote = "Regenerative slowdowns cut urban junction brake PM across full passenger payloads.",
+            regenEfficiencyFactor = 0.62,
+            tireWearMultiplier = 0.95
         )
     )
 

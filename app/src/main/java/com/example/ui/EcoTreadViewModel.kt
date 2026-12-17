@@ -5,24 +5,34 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.En237AiEngine
 import com.example.data.firebase.TripRepository
+import com.example.data.model.CumulativeWearSummary
+import com.example.data.model.DriverHazardAdvisory
 import com.example.data.model.En237AnalysisReport
+import com.example.data.model.HazardProximityHelper
 import com.example.data.model.HazardStatus
+import com.example.data.model.IndianRoadConditionsCatalog
+import com.example.data.model.IndianVehicleSpec
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
 import com.example.data.model.VehicleProfile
+import com.example.data.model.WebRoadOverlayState
+import com.example.data.network.LiveRoadConditionRepository
 import com.example.data.prefs.AppPreferencesStore
 import com.example.data.sensor.LiveTelemetryCollector
 import com.example.data.sensor.LiveTelemetryState
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -42,6 +52,13 @@ sealed interface AnalysisUiState {
     data class Error(val message: String, val lastPayload: TripTelemetryPayload) : AnalysisUiState
 }
 
+sealed interface CustomVehicleLookupState {
+    data object Idle : CustomVehicleLookupState
+    data object Loading : CustomVehicleLookupState
+    data class Success(val spec: IndianVehicleSpec) : CustomVehicleLookupState
+    data class Error(val message: String) : CustomVehicleLookupState
+}
+
 data class ReportModalData(
     val title: String,
     val subtitle: String,
@@ -57,59 +74,72 @@ class EcoTreadViewModel(
     private val telemetryCollector: LiveTelemetryCollector,
     private val prefsStore: AppPreferencesStore,
     private val currentUserId: String,
-    private val isGuestMode: Boolean
+    private val isGuestMode: Boolean,
+    private val roadConditionRepository: LiveRoadConditionRepository = LiveRoadConditionRepository()
 ) : ViewModel() {
 
-    val tripsState: StateFlow<CloudFeedState<List<TripRecord>>> =
-        (if (isGuestMode) {
-            prefsStore.guestTripsFlow
-        } else {
-            repository.observeTrips(currentUserId)
-        })
-            .map<List<TripRecord>, CloudFeedState<List<TripRecord>>> { CloudFeedState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing trips", rootError)
-                emit(CloudFeedState.Error(rootError.message ?: "Failed to load saved trips."))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = CloudFeedState.Loading
-            )
+    private val cloudRetryTrigger = MutableStateFlow(0)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val tripsState: StateFlow<CloudFeedState<List<TripRecord>>> =
+        cloudRetryTrigger.flatMapLatest {
+            (if (isGuestMode) {
+                prefsStore.guestTripsFlow
+            } else {
+                repository.observeTrips(currentUserId)
+            })
+                .map<List<TripRecord>, CloudFeedState<List<TripRecord>>> { CloudFeedState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing trips", rootError)
+                    emit(CloudFeedState.Error(rootError.message ?: "Failed to load saved trips."))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = CloudFeedState.Loading
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     val hazardsState: StateFlow<CloudFeedState<List<MunicipalHazardRecord>>> =
-        (if (isGuestMode) {
-            prefsStore.guestHazardsFlow
-        } else {
-            repository.observeHazards(currentUserId)
-        })
-            .map<List<MunicipalHazardRecord>, CloudFeedState<List<MunicipalHazardRecord>>> {
-                CloudFeedState.Success(it)
-            }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing municipal hazards", rootError)
-                emit(CloudFeedState.Error(rootError.message ?: "Failed to load hazard tickets."))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = CloudFeedState.Loading
-            )
+        cloudRetryTrigger.flatMapLatest {
+            (if (isGuestMode) {
+                prefsStore.guestHazardsFlow
+            } else {
+                repository.observeHazards(currentUserId)
+            })
+                .map<List<MunicipalHazardRecord>, CloudFeedState<List<MunicipalHazardRecord>>> {
+                    CloudFeedState.Success(it)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing municipal hazards", rootError)
+                    emit(CloudFeedState.Error(rootError.message ?: "Failed to load hazard tickets."))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = CloudFeedState.Loading
+        )
 
     val liveTelemetry: StateFlow<LiveTelemetryState> = telemetryCollector.state
 
     private val _vehicleProfile = MutableStateFlow(VehicleProfile())
     val vehicleProfile: StateFlow<VehicleProfile> = _vehicleProfile.asStateFlow()
+
+    private val _customVehicles = MutableStateFlow<List<IndianVehicleSpec>>(emptyList())
+    val customVehicles: StateFlow<List<IndianVehicleSpec>> = _customVehicles.asStateFlow()
+
+    private val _customLookupState = MutableStateFlow<CustomVehicleLookupState>(CustomVehicleLookupState.Idle)
+    val customLookupState: StateFlow<CustomVehicleLookupState> = _customLookupState.asStateFlow()
 
     private val _analysisState = MutableStateFlow<AnalysisUiState>(AnalysisUiState.Idle)
     val analysisState: StateFlow<AnalysisUiState> = _analysisState.asStateFlow()
@@ -120,26 +150,117 @@ class EcoTreadViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _webRoadOverlay = MutableStateFlow(
+        WebRoadOverlayState(
+            segments = IndianRoadConditionsCatalog.segments,
+            sharpTurns = IndianRoadConditionsCatalog.sharpTurns
+        )
+    )
+    val webRoadOverlay: StateFlow<WebRoadOverlayState> = _webRoadOverlay.asStateFlow()
+
+    val cumulativeWearState: StateFlow<CumulativeWearSummary> =
+        combine(_vehicleProfile, tripsState) { profile, tripsFeed ->
+            val trips = (tripsFeed as? CloudFeedState.Success)?.data.orEmpty()
+            CumulativeWearSummary(
+                baselineBrakeWearPercent = profile.previousCumulativeBrakeWearPercent,
+                baselineTireWearPercent = profile.previousCumulativeTireWearPercent,
+                loggedTripsCount = trips.size,
+                addedBrakeWearPercent = trips.sumOf { it.tripBrakeWearPercent.coerceAtLeast(0.0) },
+                addedTireWearPercent = trips.sumOf { it.tripTireWearPercent.coerceAtLeast(0.0) },
+                totalDissipatedEnergyKj = trips.sumOf { it.dissipatedKineticEnergyKj.coerceAtLeast(0.0) }
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = CumulativeWearSummary()
+        )
+
+    val approachingHazardAdvisory: StateFlow<DriverHazardAdvisory?> =
+        combine(liveTelemetry, hazardsState, webRoadOverlay) { telemetry, hazardsFeed, overlay ->
+            val hazards = (hazardsFeed as? CloudFeedState.Success)?.data.orEmpty()
+            HazardProximityHelper.findClosestAdvisory(
+                currentLat = telemetry.currentLat,
+                currentLng = telemetry.currentLng,
+                hazards = hazards,
+                sharpTurns = overlay.sharpTurns,
+                maxRangeKm = 8.0
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    fun retryCloudSync() {
+        cloudRetryTrigger.value += 1
+    }
+
     fun updateVehicleProfile(updated: VehicleProfile) {
         _vehicleProfile.value = updated
+    }
+
+    fun lookupCustomVehicle(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) {
+            _customLookupState.value = CustomVehicleLookupState.Error("Enter at least 2 characters (e.g., Mahindra XEV 9e or Triumph Speed 400).")
+            return
+        }
+        viewModelScope.launch {
+            _customLookupState.value = CustomVehicleLookupState.Loading
+            try {
+                val spec = aiEngine.lookupCustomVehicleWithSearch(clean)
+                _customVehicles.value = (listOf(spec) + _customVehicles.value.filterNot { it.id == spec.id }).take(10)
+                _customLookupState.value = CustomVehicleLookupState.Success(spec)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Custom vehicle lookup failed", e)
+                _customLookupState.value = CustomVehicleLookupState.Error(
+                    e.localizedMessage ?: "Unable to fetch grounded specs. Check connection and retry."
+                )
+            }
+        }
+    }
+
+    fun clearCustomLookupState() {
+        _customLookupState.value = CustomVehicleLookupState.Idle
     }
 
     fun refreshLiveLocation(hasLocationPermission: Boolean) {
         telemetryCollector.refreshLiveLocation(hasLocationPermission)
     }
 
-    fun startLiveRecording(hasLocationPermission: Boolean) {
-        telemetryCollector.startRecording(hasLocationPermission)
+    fun refreshWebRoadOverlay(lat: Double, lng: Double) {
+        if (_webRoadOverlay.value.isLoading) return
+        viewModelScope.launch {
+            _webRoadOverlay.value = _webRoadOverlay.value.copy(isLoading = true, errorNote = null)
+            val result = roadConditionRepository.fetchLiveRoadAndTrafficOverlay(lat, lng)
+            _webRoadOverlay.value = result
+        }
+    }
+
+    fun startLiveRecording(hasLocationPermission: Boolean, walkAndStopMode: Boolean = false) {
+        telemetryCollector.startRecording(hasLocationPermission, walkAndStopMode)
     }
 
     fun stopAndAnalyzeLiveTrip() {
-        val payload = telemetryCollector.stopRecordingAndBuildPayload(_vehicleProfile.value) ?: return
+        val wearSnapshot = cumulativeWearState.value
+        val calibratedProfile = _vehicleProfile.value.copy(
+            previousCumulativeBrakeWearPercent = wearSnapshot.currentBrakeWearPercent,
+            previousCumulativeTireWearPercent = wearSnapshot.currentTireWearPercent
+        )
+        val payload = telemetryCollector.stopRecordingAndBuildPayload(calibratedProfile) ?: return
         analyzePayload(payload)
     }
 
     fun runJaipurDemo() {
         if (_analysisState.value is AnalysisUiState.Analyzing) return
-        val payload = JaipurDemoPreset.create(_vehicleProfile.value)
+        val wearSnapshot = cumulativeWearState.value
+        val calibratedProfile = _vehicleProfile.value.copy(
+            previousCumulativeBrakeWearPercent = wearSnapshot.currentBrakeWearPercent,
+            previousCumulativeTireWearPercent = wearSnapshot.currentTireWearPercent
+        )
+        val payload = JaipurDemoPreset.create(calibratedProfile)
         analyzePayload(payload)
     }
 

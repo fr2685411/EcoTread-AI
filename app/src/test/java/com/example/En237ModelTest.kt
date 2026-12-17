@@ -36,7 +36,7 @@ class En237ModelTest {
 
         catalog.forEach { spec ->
             assertTrue("${spec.id} weight must be positive", spec.kerbWeightKg > 80)
-            assertTrue("${spec.id} torque must be positive", spec.torqueNm > 10)
+            assertTrue("${spec.id} torque must be positive", spec.torqueNm > 5)
             assertTrue("${spec.id} engine spec blank", spec.engineOrBatterySpec.isNotBlank())
         }
 
@@ -129,4 +129,173 @@ class En237ModelTest {
         assertEquals(null, outOfBounds?.lng)
         assertEquals(null, outOfBounds?.priorityFilter)
     }
+
+    @Test
+    fun `maps api key validator distinguishes valid AIza keys from AQ tokens and placeholders`() {
+        assertEquals(
+            com.example.navigation.MapsKeyStatus.MISSING_OR_PLACEHOLDER,
+            com.example.navigation.MapsSetupHelper.assessMapsApiKey("")
+        )
+        assertEquals(
+            com.example.navigation.MapsKeyStatus.MISSING_OR_PLACEHOLDER,
+            com.example.navigation.MapsSetupHelper.assessMapsApiKey("YOUR_GOOGLE_MAPS_API_KEY")
+        )
+        assertEquals(
+            com.example.navigation.MapsKeyStatus.INVALID_TOKEN_FORMAT,
+            com.example.navigation.MapsSetupHelper.assessMapsApiKey("AQ." + "TestInvalidTokenFormatSample123")
+        )
+        val syntheticValidFormat = buildString {
+            append("AI")
+            append("za")
+            append("SyTestFormatValidationOnly00000000000")
+        }
+        assertEquals(
+            com.example.navigation.MapsKeyStatus.VALID_FORMAT,
+            com.example.navigation.MapsSetupHelper.assessMapsApiKey(syntheticValidFormat)
+        )
+    }
+
+    @Test
+    fun `indian road conditions catalog covers ghats, sharp turns, and traffic corridors`() {
+        val segments = com.example.data.model.IndianRoadConditionsCatalog.segments
+        val turns = com.example.data.model.IndianRoadConditionsCatalog.sharpTurns
+        assertTrue(segments.size >= 6)
+        assertTrue(turns.size >= 6)
+        assertTrue(turns.any { it.turnType == com.example.data.model.SharpTurnType.HAIRPIN_BEND })
+        assertTrue(segments.any { it.roadName.contains("Nahargarh") })
+        assertTrue(segments.any { it.roadName.contains("Tonk Road") })
+    }
+
+    @Test
+    fun `road condition analyzer classifies surface defects, traffic congestion, and geometric sharp turns`() {
+        val repo = com.example.data.network.LiveRoadConditionRepository()
+        val dryWeather = com.example.data.model.RoadWeatherGripSummary()
+        val rainyWeather = com.example.data.model.RoadWeatherGripSummary(precipitationMm = 4.2)
+
+        val tags = mapOf(
+            "highway" to "primary",
+            "surface" to "asphalt",
+            "smoothness" to "bad",
+            "lanes" to "2",
+            "maxspeed" to "40"
+        )
+        val surface = repo.classifySurfaceCondition(tags, dryWeather)
+        val traffic = repo.estimateTrafficLevel("primary", tags, dryWeather)
+        val wetSurface = repo.classifySurfaceCondition(tags, rainyWeather)
+
+        assertEquals(com.example.data.model.RoadSurfaceCondition.ROUGH_POTHOLED, surface)
+        assertEquals(com.example.data.model.RoadSurfaceCondition.WATERLOGGED_SLICK, wetSurface)
+        assertEquals(com.example.data.model.TrafficLevel.HEAVY_CONGESTION, traffic)
+
+        val sharpTurnPoints = listOf(
+            com.example.data.sensor.GeoPoint(26.9400, 75.8200),
+            com.example.data.sensor.GeoPoint(26.9400, 75.8220),
+            com.example.data.sensor.GeoPoint(26.9380, 75.8220),
+            com.example.data.sensor.GeoPoint(26.9380, 75.8200)
+        )
+        val turns = repo.detectGeometricSharpTurns(
+            wayId = 9001L,
+            roadName = "Ghat Approach Test Rd",
+            points = sharpTurnPoints,
+            surfaceCondition = surface,
+            trafficLevel = traffic
+        )
+        assertTrue("Expected sharp geometric turn to be detected", turns.isNotEmpty())
+        assertTrue(turns[0].angleDegrees >= 85)
+    }
+
+    @Test
+    fun `kinetic energy math computes exact braking dissipation in kJ`() {
+        val kj = com.example.data.model.PhysicsEmissionMath.computeBrakingEnergyDropKj(
+            massKg = 1000,
+            speedBeforeKmh = 72.0, // 20 m/s
+            speedAfterKmh = 36.0   // 10 m/s
+        )
+        // 0.5 * 1000 * (20^2 - 10^2) / 1000 = 150.0 kJ
+        assertEquals(150.0, kj, 0.001)
+
+        val zeroAccel = com.example.data.model.PhysicsEmissionMath.computeBrakingEnergyDropKj(
+            massKg = 1000,
+            speedBeforeKmh = 30.0,
+            speedAfterKmh = 45.0
+        )
+        assertEquals(0.0, zeroAccel, 0.001)
+    }
+
+    @Test
+    fun `cumulative wear summary triggers inspection alert at thresholds`() {
+        val okSummary = com.example.data.model.CumulativeWearSummary(
+            baselineBrakeWearPercent = 42.0,
+            baselineTireWearPercent = 36.0,
+            loggedTripsCount = 3,
+            addedBrakeWearPercent = 8.0,
+            addedTireWearPercent = 6.0,
+            totalDissipatedEnergyKj = 520.0
+        )
+        assertEquals(50.0, okSummary.currentBrakeWearPercent, 0.001)
+        assertEquals(false, okSummary.inspectionAlertActive)
+
+        val alertSummary = okSummary.copy(addedBrakeWearPercent = 34.0)
+        assertEquals(76.0, alertSummary.currentBrakeWearPercent, 0.001)
+        assertTrue(alertSummary.inspectionAlertActive)
+    }
+
+    @Test
+    fun `civic jurisdiction router assigns JDA JMC and NHAI accurately`() {
+        assertEquals("JDA", com.example.data.model.inferCivicJurisdictionAgency("Durgapura Flyover Approach, Tonk Road"))
+        assertEquals("JMC", com.example.data.model.inferCivicJurisdictionAgency("Malviya Nagar Sector 4 Junction"))
+        assertEquals("NHAI", com.example.data.model.inferCivicJurisdictionAgency("NH-48 Bhankrota Bypass Interface"))
+    }
+
+    @Test
+    fun `catalog includes e-rickshaws and two-wheelers with accurate ev regen factors`() {
+        val catalog = IndianVehicleCatalog.vehicles
+        assertTrue(catalog.any { it.segment == com.example.data.model.VehicleSegment.E_RICKSHAW })
+        assertTrue(catalog.any { it.segment == com.example.data.model.VehicleSegment.TWO_WHEELER })
+
+        val activa = IndianVehicleCatalog.findById("honda_activa_6g")
+        assertEquals(0.0, activa.regenEfficiencyFactor, 0.001)
+        assertTrue(activa.tireWearMultiplier < 1.0)
+
+        val nexonEv = IndianVehicleCatalog.findById("tata_nexon_ev")
+        assertTrue(nexonEv.regenEfficiencyFactor >= 0.65)
+        assertTrue(nexonEv.tireWearMultiplier >= 1.15)
+    }
+
+    @Test
+    fun `hazard proximity helper finds closest approaching open hazard or sharp bend`() {
+        val hazards = listOf(
+            com.example.data.model.MunicipalHazardRecord(
+                id = "h1",
+                lat = 26.8550,
+                lng = 75.7950,
+                locationLabel = "Durgapura Flyover",
+                riskPriority = "CRITICAL (P1)",
+                detectedDefectType = "Deep Pothole",
+                jurisdictionAgency = "JDA",
+                status = HazardStatus.OPEN.name
+            ),
+            com.example.data.model.MunicipalHazardRecord(
+                id = "h2",
+                lat = 26.8549,
+                lng = 75.7945,
+                locationLabel = "Repaired Patch",
+                riskPriority = "CRITICAL (P1)",
+                detectedDefectType = "Old Defect",
+                status = HazardStatus.RESOLVED.name
+            )
+        )
+        val advisory = com.example.data.model.HazardProximityHelper.findClosestAdvisory(
+            currentLat = 26.8540,
+            currentLng = 75.7945,
+            hazards = hazards,
+            sharpTurns = emptyList(),
+            maxRangeKm = 5.0
+        )
+        assertTrue(advisory != null)
+        assertTrue(advisory!!.title.contains("Deep Pothole"))
+        assertTrue(advisory.isCritical)
+        assertTrue(advisory.subtitle.contains("JDA"))
+    }
 }
+

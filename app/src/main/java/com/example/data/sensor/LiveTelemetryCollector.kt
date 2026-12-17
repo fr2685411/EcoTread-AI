@@ -39,6 +39,7 @@ data class TelemetrySamplePoint(
 
 data class LiveTelemetryState(
     val isRecording: Boolean = false,
+    val isWalkAndStopMode: Boolean = false,
     val lateralXMs2: Double = 0.0,
     val longitudinalYMs2: Double = 0.0,
     val verticalZMs2: Double = 0.0,
@@ -48,6 +49,7 @@ data class LiveTelemetryState(
     val hasGpsFix: Boolean = false,
     val distanceKm: Double = 0.0,
     val elapsedSeconds: Long = 0L,
+    val filteredParkedShakesCount: Int = 0,
     val capturedEvents: List<TelemetryEvent> = emptyList(),
     val routeTrack: List<GeoPoint> = emptyList(),
     val waveformHistory: List<TelemetrySamplePoint> = emptyList(),
@@ -74,6 +76,7 @@ class LiveTelemetryCollector(context: Context) {
     private var recordingStartMs = 0L
     private var lastEventCaptureMs = 0L
     private var lastWaveSampleMs = 0L
+    private var lastNoiseCountMs = 0L
     private var previousSpeedKmh = 0.0
     private var lastLocation: Location? = null
     private var eventCounter = 0
@@ -117,32 +120,87 @@ class LiveTelemetryCollector(context: Context) {
             }
 
             _state.update { current ->
-                val isSignificant = abs(y) >= 2.0 || abs(x) >= 1.8 || abs(z) >= 2.5
+                val rawMagnitudeSpike = abs(y) >= 1.8 || abs(x) >= 1.8 || abs(z) >= 2.2
+                val isParkedFalsePositive = current.isRecording &&
+                    !current.isWalkAndStopMode &&
+                    current.hasGpsFix &&
+                    current.speedKmh < 1.5 &&
+                    rawMagnitudeSpike
+
+                val noiseCount = if (isParkedFalsePositive && (nowMs - lastNoiseCountMs >= 1500L)) {
+                    lastNoiseCountMs = nowMs
+                    current.filteredParkedShakesCount + 1
+                } else {
+                    current.filteredParkedShakesCount
+                }
+
+                val isSignificant = if (current.isWalkAndStopMode) {
+                    abs(y) >= 1.1 || abs(x) >= 1.2 || abs(z) >= 1.6
+                } else {
+                    !isParkedFalsePositive && (abs(y) >= 2.0 || abs(x) >= 1.8 || abs(z) >= 2.5)
+                }
+
+                val periodicIntervalMs = if (current.isWalkAndStopMode) 4500L else 10_000L
+                val minCooldownMs = if (current.isWalkAndStopMode) 1400L else 1800L
                 val canCapture = current.isRecording &&
-                    (nowMs - lastEventCaptureMs >= 1800L) &&
-                    (isSignificant || (nowMs - lastEventCaptureMs >= 10_000L && current.capturedEvents.size < 16))
+                    !isParkedFalsePositive &&
+                    (nowMs - lastEventCaptureMs >= minCooldownMs) &&
+                    (isSignificant || (nowMs - lastEventCaptureMs >= periodicIntervalMs && current.capturedEvents.size < 16))
+
+                var nextLat = current.currentLat
+                var nextLng = current.currentLng
+                var nextSpeed = current.speedKmh
+                var nextDistance = current.distanceKm
+                var nextTrack = current.routeTrack
 
                 val updatedEvents = if (canCapture && current.capturedEvents.size < 25) {
                     lastEventCaptureMs = nowMs
                     eventCounter += 1
-                    val areaLabel = if (current.hasGpsFix) {
-                        "Live GPS (${formatCoord(current.currentLat)}, ${formatCoord(current.currentLng)})"
+
+                    if (current.isWalkAndStopMode) {
+                        val baseCruise = if (eventCounter % 2 == 0) 46.0 else 38.0
+                        val endSpeed = if (abs(y) >= 1.4 || abs(z) >= 2.0) 8.0 else 16.0
+                        val scaledY = if (abs(y) < 1.2) -3.1 else round2(-max(2.4, abs(y) * 1.6))
+                        val scaledZ = round2(max(abs(z) * 1.8, if (eventCounter % 3 == 0) 4.8 else 2.2))
+                        nextLat = round4(current.currentLat + 0.0012)
+                        nextLng = round4(current.currentLng + 0.0009)
+                        nextSpeed = endSpeed
+                        nextDistance = round2(current.distanceKm + 0.24)
+                        nextTrack = (current.routeTrack + GeoPoint(nextLat, nextLng)).takeLast(500)
+                        val areaLabel = "Walk & Stop Sector #$eventCounter (Venue Sim)"
+                        val newEvent = TelemetryEvent(
+                            eventId = "WALK-${eventCounter.toString().padStart(2, '0')}",
+                            lat = nextLat,
+                            lng = nextLng,
+                            areaHint = areaLabel,
+                            speedBeforeKmh = baseCruise,
+                            speedAfterKmh = endSpeed,
+                            longitudinalYMs2 = scaledY,
+                            lateralXMs2 = x,
+                            verticalZMs2 = scaledZ
+                        )
+                        previousSpeedKmh = endSpeed
+                        current.capturedEvents + newEvent
                     } else {
-                        "Live Sensor Window #$eventCounter"
+                        val areaLabel = if (current.hasGpsFix) {
+                            "Live GPS (${formatCoord(current.currentLat)}, ${formatCoord(current.currentLng)})"
+                        } else {
+                            "Live Sensor Window #$eventCounter"
+                        }
+                        val newEvent = TelemetryEvent(
+                            eventId = "LIVE-${eventCounter.toString().padStart(2, '0')}",
+                            lat = round4(current.currentLat),
+                            lng = round4(current.currentLng),
+                            areaHint = areaLabel,
+                            speedBeforeKmh = round1(max(previousSpeedKmh, current.speedKmh)),
+                            speedAfterKmh = round1(current.speedKmh),
+                            longitudinalYMs2 = y,
+                            lateralXMs2 = x,
+                            verticalZMs2 = abs(z)
+                        )
+                        previousSpeedKmh = current.speedKmh
+                        current.capturedEvents + newEvent
                     }
-                    val newEvent = TelemetryEvent(
-                        eventId = "LIVE-${eventCounter.toString().padStart(2, '0')}",
-                        lat = round4(current.currentLat),
-                        lng = round4(current.currentLng),
-                        areaHint = areaLabel,
-                        speedBeforeKmh = round1(max(previousSpeedKmh, current.speedKmh)),
-                        speedAfterKmh = round1(current.speedKmh),
-                        longitudinalYMs2 = y,
-                        lateralXMs2 = x,
-                        verticalZMs2 = abs(z)
-                    )
-                    previousSpeedKmh = current.speedKmh
-                    current.capturedEvents + newEvent
                 } else {
                     current.capturedEvents
                 }
@@ -162,7 +220,13 @@ class LiveTelemetryCollector(context: Context) {
                     lateralXMs2 = x,
                     longitudinalYMs2 = y,
                     verticalZMs2 = z,
+                    speedKmh = nextSpeed,
+                    currentLat = nextLat,
+                    currentLng = nextLng,
+                    distanceKm = nextDistance,
+                    routeTrack = nextTrack,
                     elapsedSeconds = elapsedSec,
+                    filteredParkedShakesCount = noiseCount,
                     capturedEvents = updatedEvents,
                     waveformHistory = updatedWave,
                     peakShockZMs2 = max(current.peakShockZMs2, abs(z)),
@@ -177,6 +241,7 @@ class LiveTelemetryCollector(context: Context) {
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val loc = result.lastLocation ?: return
+            if (_state.value.isWalkAndStopMode) return
             val speedKmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
             val addedKm = lastLocation?.let { prev ->
                 val meters = prev.distanceTo(loc).toDouble()
@@ -243,7 +308,7 @@ class LiveTelemetryCollector(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun startRecording(hasLocationPermission: Boolean) {
+    fun startRecording(hasLocationPermission: Boolean, walkAndStopMode: Boolean = false) {
         if (_state.value.isRecording) return
 
         val linearSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
@@ -254,11 +319,14 @@ class LiveTelemetryCollector(context: Context) {
         recordingStartMs = System.currentTimeMillis()
         lastEventCaptureMs = 0L
         lastWaveSampleMs = 0L
-        previousSpeedKmh = 0.0
+        lastNoiseCountMs = 0L
+        previousSpeedKmh = if (walkAndStopMode) 36.0 else 0.0
         lastLocation = null
         eventCounter = 0
 
         val sensorDesc = when {
+            walkAndStopMode && activeAccelSensor != null -> "Walk & Stop Venue Test (3-Axis + Urban Speed Sim)"
+            walkAndStopMode -> "Walk & Stop Venue Test (Simulated)"
             linearSensor != null && hasLocationPermission -> "Linear Accel + GPS Active"
             linearSensor != null -> "Linear Accel Active (No GPS)"
             fallbackSensor != null && hasLocationPermission -> "Filtered Accel + GPS Active"
@@ -272,10 +340,12 @@ class LiveTelemetryCollector(context: Context) {
 
         _state.value = LiveTelemetryState(
             isRecording = true,
+            isWalkAndStopMode = walkAndStopMode,
+            speedKmh = if (walkAndStopMode) 36.0 else 0.0,
             currentLat = initialLat,
             currentLng = initialLng,
             hasGpsFix = hadFix,
-            routeTrack = if (hadFix) listOf(GeoPoint(initialLat, initialLng)) else emptyList(),
+            routeTrack = if (hadFix || walkAndStopMode) listOf(GeoPoint(initialLat, initialLng)) else emptyList(),
             sensorSourceLabel = sensorDesc
         )
 
@@ -283,7 +353,7 @@ class LiveTelemetryCollector(context: Context) {
             sensorManager.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_UI)
         }
 
-        if (hasLocationPermission) {
+        if (hasLocationPermission && !walkAndStopMode) {
             try {
                 val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
                     .setMinUpdateIntervalMillis(500L)
@@ -307,30 +377,43 @@ class LiveTelemetryCollector(context: Context) {
         val events = snapshot.capturedEvents.ifEmpty {
             listOf(
                 TelemetryEvent(
-                    eventId = "LIVE-01",
+                    eventId = if (snapshot.isWalkAndStopMode) "WALK-01" else "LIVE-01",
                     lat = round4(snapshot.currentLat),
                     lng = round4(snapshot.currentLng),
-                    areaHint = if (snapshot.hasGpsFix) "Live GPS Baseline" else "Stationary Sensor Baseline",
-                    speedBeforeKmh = snapshot.speedKmh,
-                    speedAfterKmh = snapshot.speedKmh,
-                    longitudinalYMs2 = snapshot.longitudinalYMs2,
+                    areaHint = when {
+                        snapshot.isWalkAndStopMode -> "Venue Walk & Stop Baseline"
+                        snapshot.hasGpsFix -> "Live GPS Baseline"
+                        else -> "Stationary Sensor Baseline"
+                    },
+                    speedBeforeKmh = if (snapshot.isWalkAndStopMode) 38.0 else snapshot.speedKmh,
+                    speedAfterKmh = if (snapshot.isWalkAndStopMode) 12.0 else snapshot.speedKmh,
+                    longitudinalYMs2 = if (snapshot.isWalkAndStopMode) -3.2 else snapshot.longitudinalYMs2,
                     lateralXMs2 = snapshot.lateralXMs2,
-                    verticalZMs2 = abs(snapshot.verticalZMs2)
+                    verticalZMs2 = if (snapshot.isWalkAndStopMode) 3.4 else abs(snapshot.verticalZMs2)
                 )
             )
         }
 
-        val distanceKm = max(snapshot.distanceKm, 0.2)
+        val distanceKm = max(snapshot.distanceKm, if (snapshot.isWalkAndStopMode) 0.8 else 0.2)
+        val corridorLabel = if (snapshot.isWalkAndStopMode) {
+            "Walk & Stop Venue Test Corridor"
+        } else {
+            profile.corridor
+        }
         return TripTelemetryPayload(
             city = profile.city,
-            corridor = profile.corridor,
+            corridor = corridorLabel,
             distanceKm = round2(distanceKm),
             vehicleClass = profile.vehicleClass,
             powertrain = profile.powertrain,
             estimatedMassKg = profile.estimatedMassKg,
             previousCumulativeBrakeWearPercent = profile.previousCumulativeBrakeWearPercent,
+            previousCumulativeTireWearPercent = profile.previousCumulativeTireWearPercent,
+            regenBrakingFactor = profile.regenBrakingFactor,
+            tireWearMultiplier = profile.tireWearMultiplier,
             telemetryEvents = events,
             demoMode = false,
+            modeLabel = if (snapshot.isWalkAndStopMode) "Walk & Stop Venue Test" else "Live Sensor Drive",
             engineSpec = profile.engineSpec,
             powerLabel = profile.powerLabel,
             torqueNm = profile.torqueNm
@@ -340,7 +423,12 @@ class LiveTelemetryCollector(context: Context) {
     fun stopListeners() {
         sensorManager.unregisterListener(sensorListener)
         fusedLocationClient.removeLocationUpdates(locationCallback)
-        _state.update { it.copy(isRecording = false, sensorSourceLabel = "Standby") }
+        _state.update {
+            it.copy(
+                isRecording = false,
+                sensorSourceLabel = "Standby"
+            )
+        }
     }
 
     private fun round1(v: Double): Double = (v * 10.0).roundToInt() / 10.0

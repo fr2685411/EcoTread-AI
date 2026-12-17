@@ -134,6 +134,7 @@ class AppPreferencesStore(private val context: Context) {
     ): String {
         val tripId = "guest_trip_${UUID.randomUUID().toString().take(8)}"
         val nowMs = System.currentTimeMillis()
+        val aqi = report.localAqiContext
         val tripRecord = TripRecord(
             id = tripId,
             userId = "guest_local",
@@ -142,7 +143,7 @@ class AppPreferencesStore(private val context: Context) {
             distanceKm = payload.distanceKm.coerceIn(0.0, 5000.0),
             vehicleClass = payload.vehicleClass.trim().ifBlank { "Sedan" }.take(60),
             powertrain = payload.powertrain.apiValue,
-            estimatedMassKg = payload.estimatedMassKg.toLong().coerceIn(400L, 40000L),
+            estimatedMassKg = payload.estimatedMassKg.toLong().coerceIn(100L, 40000L),
             demoMode = payload.demoMode,
             ecoDrivingScore = report.tripSummary.ecoDrivingScore.toLong().coerceIn(0L, 100L),
             roadQualityIndex = report.tripSummary.roadQualityIndex.toLong().coerceIn(0L, 100L),
@@ -161,6 +162,13 @@ class AppPreferencesStore(private val context: Context) {
             ecoSpeedRecommendations = report.driverCoachAndHazardAlerts.ecoSpeedRecommendations.take(10),
             upcomingRoadHazardWarnings = report.driverCoachAndHazardAlerts.upcomingRoadHazardWarnings.take(20),
             hotspotCount = report.municipalAuthorityRiskMatrix.size.toLong(),
+            dissipatedKineticEnergyKj = report.dissipatedKineticEnergyKj.coerceAtLeast(0.0),
+            aqiValue = (aqi?.aqiValue ?: 0).toLong(),
+            aqiCategory = aqi?.categoryLabel.orEmpty(),
+            ambientPm25UgM3 = aqi?.ambientPm25UgM3 ?: 0.0,
+            aqiWeatherSummary = aqi?.weatherSummary.orEmpty(),
+            aqiHealthImpactNote = aqi?.healthImpactNote.orEmpty(),
+            aqiSourceAttribution = aqi?.sourceAttribution.orEmpty(),
             createdAt = Timestamp(Date(nowMs)),
             updatedAt = Timestamp(Date(nowMs))
         )
@@ -179,6 +187,7 @@ class AppPreferencesStore(private val context: Context) {
                 detectedDefectType = ticket.detectedDefectType,
                 estimatedPm10SpikeMg = ticket.estimatedPm10SpikeMg,
                 recommendedAuthorityAction = ticket.recommendedAuthorityAction,
+                jurisdictionAgency = ticket.jurisdictionAgency,
                 status = HazardStatus.OPEN.name,
                 createdAt = Timestamp(Date(nowMs)),
                 updatedAt = Timestamp(Date(nowMs))
@@ -212,6 +221,10 @@ class AppPreferencesStore(private val context: Context) {
             val updatedTrips = decodeGuestTrips(prefs[Keys.GUEST_TRIPS_JSON])
                 .filterNot { it.id == tripId }
             prefs[Keys.GUEST_TRIPS_JSON] = encodeGuestTrips(updatedTrips)
+
+            val updatedHazards = decodeGuestHazards(prefs[Keys.GUEST_HAZARDS_JSON])
+                .filterNot { it.tripId == tripId }
+            prefs[Keys.GUEST_HAZARDS_JSON] = encodeGuestHazards(updatedHazards)
         }
     }
 
@@ -303,6 +316,13 @@ class AppPreferencesStore(private val context: Context) {
                     ecoSpeedRecommendations = jsonArrayToList(o.optJSONArray("ecoSpeedRecommendations")),
                     upcomingRoadHazardWarnings = jsonArrayToList(o.optJSONArray("upcomingRoadHazardWarnings")),
                     hotspotCount = o.optLong("hotspotCount", 0L),
+                    dissipatedKineticEnergyKj = o.optDouble("dissipatedKineticEnergyKj", 0.0),
+                    aqiValue = o.optLong("aqiValue", 0L),
+                    aqiCategory = o.optString("aqiCategory"),
+                    ambientPm25UgM3 = o.optDouble("ambientPm25UgM3", 0.0),
+                    aqiWeatherSummary = o.optString("aqiWeatherSummary"),
+                    aqiHealthImpactNote = o.optString("aqiHealthImpactNote"),
+                    aqiSourceAttribution = o.optString("aqiSourceAttribution"),
                     createdAt = Timestamp(Date(createdMs)),
                     updatedAt = Timestamp(Date(createdMs))
                 )
@@ -342,6 +362,13 @@ class AppPreferencesStore(private val context: Context) {
                     put("ecoSpeedRecommendations", JSONArray(t.ecoSpeedRecommendations))
                     put("upcomingRoadHazardWarnings", JSONArray(t.upcomingRoadHazardWarnings))
                     put("hotspotCount", t.hotspotCount)
+                    put("dissipatedKineticEnergyKj", t.dissipatedKineticEnergyKj)
+                    put("aqiValue", t.aqiValue)
+                    put("aqiCategory", t.aqiCategory)
+                    put("ambientPm25UgM3", t.ambientPm25UgM3)
+                    put("aqiWeatherSummary", t.aqiWeatherSummary)
+                    put("aqiHealthImpactNote", t.aqiHealthImpactNote)
+                    put("aqiSourceAttribution", t.aqiSourceAttribution)
                     put("createdAtMs", t.createdAt?.toDate()?.time ?: System.currentTimeMillis())
                 }
             )
@@ -369,6 +396,7 @@ class AppPreferencesStore(private val context: Context) {
                     detectedDefectType = o.optString("detectedDefectType"),
                     estimatedPm10SpikeMg = o.optDouble("estimatedPm10SpikeMg", 0.0),
                     recommendedAuthorityAction = o.optString("recommendedAuthorityAction"),
+                    jurisdictionAgency = o.optString("jurisdictionAgency"),
                     status = o.optString("status", HazardStatus.OPEN.name),
                     createdAt = Timestamp(Date(createdMs)),
                     updatedAt = Timestamp(Date(createdMs))
@@ -395,6 +423,7 @@ class AppPreferencesStore(private val context: Context) {
                     put("detectedDefectType", h.detectedDefectType)
                     put("estimatedPm10SpikeMg", h.estimatedPm10SpikeMg)
                     put("recommendedAuthorityAction", h.recommendedAuthorityAction)
+                    put("jurisdictionAgency", h.jurisdictionAgency)
                     put("status", h.status)
                     put("createdAtMs", h.createdAt?.toDate()?.time ?: System.currentTimeMillis())
                 }

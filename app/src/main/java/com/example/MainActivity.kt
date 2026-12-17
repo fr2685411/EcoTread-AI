@@ -293,19 +293,25 @@ fun MainHudScaffold(
     val hazardsState by viewModel.hazardsState.collectAsStateWithLifecycle()
     val liveTelemetry by viewModel.liveTelemetry.collectAsStateWithLifecycle()
     val vehicleProfile by viewModel.vehicleProfile.collectAsStateWithLifecycle()
+    val customVehicles by viewModel.customVehicles.collectAsStateWithLifecycle()
+    val customLookupState by viewModel.customLookupState.collectAsStateWithLifecycle()
+    val cumulativeWear by viewModel.cumulativeWearState.collectAsStateWithLifecycle()
+    val approachingAdvisory by viewModel.approachingHazardAdvisory.collectAsStateWithLifecycle()
     val analysisState by viewModel.analysisState.collectAsStateWithLifecycle()
     val selectedReport by viewModel.selectedReport.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val webRoadOverlay by viewModel.webRoadOverlay.collectAsStateWithLifecycle()
 
     LaunchedEffect(prefsState.selectedVehicleId) {
-        if (vehicleProfile.vehicleId != prefsState.selectedVehicleId) {
+        if (vehicleProfile.vehicleId != prefsState.selectedVehicleId && !prefsState.selectedVehicleId.startsWith("custom_")) {
             val spec = IndianVehicleCatalog.findById(prefsState.selectedVehicleId)
             viewModel.updateVehicleProfile(
                 spec.toVehicleProfile(
                     passengerCargoKg = vehicleProfile.passengerCargoKg,
                     city = vehicleProfile.city,
                     corridor = vehicleProfile.corridor,
-                    priorBrakeWearPercent = vehicleProfile.previousCumulativeBrakeWearPercent
+                    priorBrakeWearPercent = vehicleProfile.previousCumulativeBrakeWearPercent,
+                    priorTireWearPercent = vehicleProfile.previousCumulativeTireWearPercent
                 )
             )
         }
@@ -515,9 +521,12 @@ fun MainHudScaffold(
                             DriveHudScreen(
                                 liveTelemetry = liveTelemetry,
                                 vehicleProfile = vehicleProfile,
+                                cumulativeWear = cumulativeWear,
+                                approachingAdvisory = approachingAdvisory,
                                 analysisState = analysisState,
                                 onOpenVehicleConfig = { showVehicleConfig = true },
-                                onStartLiveTrip = { hasLocation -> viewModel.startLiveRecording(hasLocation) },
+                                onStartLiveTrip = { hasLocation -> viewModel.startLiveRecording(hasLocation, walkAndStopMode = false) },
+                                onStartWalkAndStopTest = { viewModel.startLiveRecording(hasLocationPermission = false, walkAndStopMode = true) },
                                 onStopAndAnalyzeTrip = { viewModel.stopAndAnalyzeLiveTrip() },
                                 onRunJaipurDemo = { viewModel.runJaipurDemo() },
                                 onRetryAnalysis = { viewModel.retryLastAnalysis() },
@@ -528,10 +537,12 @@ fun MainHudScaffold(
                             LiveMapScreen(
                                 liveTelemetry = liveTelemetry,
                                 hazardsState = hazardsState,
+                                webRoadOverlay = webRoadOverlay,
                                 vehicleProfile = vehicleProfile,
                                 analysisState = analysisState,
                                 focusedDeepLink = focusedMapTarget,
                                 onRefreshLiveLocation = { granted -> viewModel.refreshLiveLocation(granted) },
+                                onRefreshWebRoadOverlay = { lat, lng -> viewModel.refreshWebRoadOverlay(lat, lng) },
                                 onStartLiveTrip = { granted -> viewModel.startLiveRecording(granted) },
                                 onStopAndAnalyzeTrip = { viewModel.stopAndAnalyzeLiveTrip() },
                                 onStatusFeedback = { msg -> localSnackbar = msg }
@@ -548,7 +559,8 @@ fun MainHudScaffold(
                                 onQuickRunDemo = {
                                     navigateTo(AppLinkConstants.ROUTE_HUD)
                                     viewModel.runJaipurDemo()
-                                }
+                                },
+                                onRetrySync = { viewModel.retryCloudSync() }
                             )
                         }
                         composable(AppLinkConstants.ROUTE_MATRIX) {
@@ -566,7 +578,8 @@ fun MainHudScaffold(
                                     )
                                     navigateTo(AppLinkConstants.ROUTE_LIVE_MAP)
                                 },
-                                onAdvanceStatus = { hazard -> viewModel.advanceHazardStatus(hazard) }
+                                onAdvanceStatus = { hazard -> viewModel.advanceHazardStatus(hazard) },
+                                onRetrySync = { viewModel.retryCloudSync() }
                             )
                         }
                     }
@@ -578,10 +591,17 @@ fun MainHudScaffold(
     if (showVehicleConfig) {
         VehicleGarageSheet(
             currentProfile = vehicleProfile,
-            onDismiss = { showVehicleConfig = false },
+            customVehicles = customVehicles,
+            lookupState = customLookupState,
+            onLookupCustomVehicle = { query -> viewModel.lookupCustomVehicle(query) },
+            onDismiss = {
+                viewModel.clearCustomLookupState()
+                showVehicleConfig = false
+            },
             onSave = { updated ->
                 viewModel.updateVehicleProfile(updated)
                 onSaveSelectedVehicleId(updated.vehicleId)
+                viewModel.clearCustomLookupState()
                 showVehicleConfig = false
             }
         )

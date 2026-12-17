@@ -47,7 +47,8 @@ fun TripHistoryScreen(
     hazardsState: CloudFeedState<List<MunicipalHazardRecord>>,
     onOpenTrip: (TripRecord, List<MunicipalHazardRecord>) -> Unit,
     onDeleteTrip: (String) -> Unit,
-    onQuickRunDemo: () -> Unit
+    onQuickRunDemo: () -> Unit,
+    onRetrySync: () -> Unit = {}
 ) {
     val hazards = (hazardsState as? CloudFeedState.Success)?.data.orEmpty()
     val dateFormatter = SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault())
@@ -69,7 +70,7 @@ fun TripHistoryScreen(
                         .widthIn(max = 560.dp)
                         .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.WarningAmber,
@@ -82,6 +83,12 @@ fun TripHistoryScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.error
                     )
+                    Button(
+                        onClick = onRetrySync,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Retry Cloud Sync")
+                    }
                 }
             }
 
