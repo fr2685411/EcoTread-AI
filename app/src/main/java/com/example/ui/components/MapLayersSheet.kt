@@ -15,13 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apartment
-import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Domain
-import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Route
-import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Traffic
@@ -42,24 +39,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.google.maps.android.compose.MapType
+import com.example.navigation.OsmMapStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapLayersSheet(
-    mapType: MapType,
+    mapStyle: OsmMapStyle,
     trafficEnabled: Boolean,
-    buildingsEnabled: Boolean,
-    indoorEnabled: Boolean,
-    is3dTiltEnabled: Boolean,
     showRoadConditions: Boolean,
     showSharpTurns: Boolean,
     showDemoOverlay: Boolean,
-    onSelectMapType: (MapType) -> Unit,
+    onSelectMapStyle: (OsmMapStyle) -> Unit,
     onToggleTraffic: (Boolean) -> Unit,
-    onToggleBuildings: (Boolean) -> Unit,
-    onToggleIndoor: (Boolean) -> Unit,
-    onToggle3dTilt: (Boolean) -> Unit,
     onToggleRoadConditions: (Boolean) -> Unit,
     onToggleSharpTurns: (Boolean) -> Unit,
     onToggleDemoOverlay: (Boolean) -> Unit,
@@ -82,14 +73,14 @@ fun MapLayersSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Google Maps Type & Layers",
+                text = "OpenStreetMap Type & Layers",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
             Text(
-                text = "Map Type",
+                text = "Tile Style (OpenStreetMap)",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -99,24 +90,24 @@ fun MapLayersSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 MapTypeOptionCard(
-                    title = "Default",
-                    subtitle = "Street & Roads",
+                    title = OsmMapStyle.ADAPTIVE.title,
+                    subtitle = OsmMapStyle.ADAPTIVE.subtitle,
+                    icon = Icons.Filled.AutoAwesome,
+                    selected = mapStyle == OsmMapStyle.ADAPTIVE,
+                    onClick = { onSelectMapStyle(OsmMapStyle.ADAPTIVE) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("map_type_adaptive")
+                )
+                MapTypeOptionCard(
+                    title = OsmMapStyle.STREET.title,
+                    subtitle = OsmMapStyle.STREET.subtitle,
                     icon = Icons.Filled.Map,
-                    selected = mapType == MapType.NORMAL,
-                    onClick = { onSelectMapType(MapType.NORMAL) },
+                    selected = mapStyle == OsmMapStyle.STREET,
+                    onClick = { onSelectMapStyle(OsmMapStyle.STREET) },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("map_type_normal")
-                )
-                MapTypeOptionCard(
-                    title = "Satellite",
-                    subtitle = "Aerial Imagery",
-                    icon = Icons.Filled.SatelliteAlt,
-                    selected = mapType == MapType.SATELLITE,
-                    onClick = { onSelectMapType(MapType.SATELLITE) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("map_type_satellite")
+                        .testTag("map_type_street")
                 )
             }
 
@@ -125,67 +116,26 @@ fun MapLayersSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 MapTypeOptionCard(
-                    title = "Hybrid",
-                    subtitle = "Satellite + Labels",
-                    icon = Icons.Filled.Layers,
-                    selected = mapType == MapType.HYBRID,
-                    onClick = { onSelectMapType(MapType.HYBRID) },
+                    title = OsmMapStyle.TOPO.title,
+                    subtitle = OsmMapStyle.TOPO.subtitle,
+                    icon = Icons.Filled.Terrain,
+                    selected = mapStyle == OsmMapStyle.TOPO,
+                    onClick = { onSelectMapStyle(OsmMapStyle.TOPO) },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("map_type_hybrid")
+                        .testTag("map_type_topo")
                 )
                 MapTypeOptionCard(
-                    title = "Terrain",
-                    subtitle = "Elevation & Ghats",
-                    icon = Icons.Filled.Terrain,
-                    selected = mapType == MapType.TERRAIN,
-                    onClick = { onSelectMapType(MapType.TERRAIN) },
+                    title = OsmMapStyle.NIGHT.title,
+                    subtitle = OsmMapStyle.NIGHT.subtitle,
+                    icon = Icons.Filled.DarkMode,
+                    selected = mapStyle == OsmMapStyle.NIGHT,
+                    onClick = { onSelectMapStyle(OsmMapStyle.NIGHT) },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("map_type_terrain")
+                        .testTag("map_type_night")
                 )
             }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            Text(
-                text = "Google Maps Details",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            LayerToggleRow(
-                icon = Icons.Filled.Traffic,
-                title = "Live Google Traffic",
-                subtitle = "Real-time congestion & corridor speed flow",
-                checked = trafficEnabled,
-                onCheckedChange = onToggleTraffic,
-                testTag = "sheet_toggle_traffic"
-            )
-            LayerToggleRow(
-                icon = Icons.Filled.Apartment,
-                title = "3D Buildings",
-                subtitle = "Extruded building footprints when zoomed in",
-                checked = buildingsEnabled,
-                onCheckedChange = onToggleBuildings,
-                testTag = "sheet_toggle_buildings"
-            )
-            LayerToggleRow(
-                icon = Icons.Filled.Domain,
-                title = "Indoor Maps",
-                subtitle = "Multi-level terminal & hub floor plans",
-                checked = indoorEnabled,
-                onCheckedChange = onToggleIndoor,
-                testTag = "sheet_toggle_indoor"
-            )
-            LayerToggleRow(
-                icon = Icons.Filled.DirectionsCar,
-                title = "3D Drive Perspective",
-                subtitle = "45° navigation camera tilt angle",
-                checked = is3dTiltEnabled,
-                onCheckedChange = onToggle3dTilt,
-                testTag = "sheet_toggle_3d_tilt"
-            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -193,6 +143,15 @@ fun MapLayersSheet(
                 text = "Road Intelligence Overlays",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            LayerToggleRow(
+                icon = Icons.Filled.Traffic,
+                title = "Live Traffic Flow Overlay",
+                subtitle = "OSM corridor congestion & speed flow lines",
+                checked = trafficEnabled,
+                onCheckedChange = onToggleTraffic,
+                testTag = "sheet_toggle_traffic"
             )
 
             LayerToggleRow(

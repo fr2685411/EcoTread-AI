@@ -62,6 +62,13 @@ class TripRepository(
         return if (maxVal != null) finite.coerceAtMost(maxVal) else finite
     }
 
+    private fun normalizeRiskPriority(raw: String): String = when {
+        raw.contains("P1") -> "CRITICAL (P1)"
+        raw.contains("P2") -> "HIGH (P2)"
+        raw.contains("P3") -> "MODERATE (P3)"
+        else -> "LOW (P4)"
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeUserProfile(userId: String): Flow<UserProfileRecord?> {
         if (userId.isBlank()) return emptyFlow()
@@ -311,7 +318,7 @@ class TripRepository(
                     "lat" to lat,
                     "lng" to lng,
                     "locationLabel" to ticket.locationLabel.trim().ifBlank { "Road Segment" }.take(160),
-                    "riskPriority" to ticket.riskPriority,
+                    "riskPriority" to normalizeRiskPriority(ticket.riskPriority),
                     "detectedDefectType" to ticket.detectedDefectType.trim().ifBlank { "Surface Defect" }.take(160),
                     "estimatedPm10SpikeMg" to ticket.estimatedPm10SpikeMg.safeFiniteNonNegative(),
                     "recommendedAuthorityAction" to ticket.recommendedAuthorityAction.trim().ifBlank { "Inspect road segment." }.take(400),
@@ -451,12 +458,7 @@ class TripRepository(
                 val hazardRef = db.collection("users").document(uid).collection("hazards").document()
                 val lat = if (h.lat.isFinite()) h.lat.coerceIn(-90.0, 90.0) else 0.0
                 val lng = if (h.lng.isFinite()) h.lng.coerceIn(-180.0, 180.0) else 0.0
-                val safePriority = when {
-                    h.riskPriority.contains("P1") -> "CRITICAL (P1)"
-                    h.riskPriority.contains("P2") -> "HIGH (P2)"
-                    h.riskPriority.contains("P3") -> "MODERATE (P3)"
-                    else -> "LOW (P4)"
-                }
+                val safePriority = normalizeRiskPriority(h.riskPriority)
                 val hazardData = mapOf(
                     "userId" to uid,
                     "tripId" to tripRef.id,

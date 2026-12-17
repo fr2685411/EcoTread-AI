@@ -8,18 +8,19 @@
 ---
 
 ## 1. What Was Just Completed
-Recent commits on `main` (latest HEAD: `92c07db`):
-- `92c07db` — `feat(ui): add map color legend and support sheets for map UI`
-  - Updated `LiveMapScreen.kt`, `MapLayersSheet.kt`, and added `MapSupportSheets.kt` (`CorridorFocusPreset`, map support/legend sheets).
-- `a74c234` — `feat(theme): expand theme options with AMOLED and dynamic accent themes`
-  - Added `AMOLED` theme mode and `VIOLET_TURBO`, `CRIMSON_GT`, and `MATERIAL_YOU` HUD accent themes across `Theme.kt`, `Color.kt`, `AppPreferencesStore.kt`, `MainActivity.kt`, `AuthScreen.kt`, `AccountCenterSheet.kt`, `firebase-blueprint.json`, `firestore.rules`, and `firestore.test.js`.
-- `a6fee8c` — `feat(navigation): improve maps API key resolution and add map layers sheet`
-  - Updated `MapsSetupHelper.kt`, `MapLayersSheet.kt`, and `LiveMapScreen.kt`.
-- `1800125` — `feat(map): add safe camera movement helper and maps initialization`
-- `4336a3e` — `feat(ai,auth,ui): enhance user profile handling and AI engine error recovery`
+**This session (Antigravity):**
+- Replaced Google Maps SDK for Android (`play-services-maps`, `maps-compose`, `secrets-gradle-plugin`, and `MAPS_API_KEY` manifest/build placeholders) with **osmdroid (`org.osmdroid:osmdroid-android:6.1.20`)** so the Live Map tab renders live OpenStreetMap street/topographic tiles, vehicle markers, route polylines, hazard circles/pins, and sharp-turn markers with zero `MAPS_API_KEY` or Google Cloud billing required:
+  - Added [OsmMapHelper.kt](app/src/main/java/com/example/navigation/OsmMapHelper.kt) (`OsmMapStyle`: `ADAPTIVE`, `STREET`, `TOPO`, `NIGHT`; internal `cacheDir` osmdroid config; pin drawables) and removed obsolete `MapsSetupHelper.kt`.
+  - Updated [LiveMapScreen.kt](app/src/main/java/com/example/ui/screens/LiveMapScreen.kt) to host `org.osmdroid.views.MapView` inside Compose `AndroidView` with lifecycle handling (`onResume`/`onPause`/`onDetach`), `MapEventsOverlay` tap selection, active vehicle marker, live route polyline, Overpass road surface & traffic polylines, sharp-turn markers, municipal hazard circles/markers, Jaipur demo overlay, and deep-link pin support.
+  - Updated [MapLayersSheet.kt](app/src/main/java/com/example/ui/components/MapLayersSheet.kt) and [MapSupportSheets.kt](app/src/main/java/com/example/ui/components/MapSupportSheets.kt) for OpenStreetMap tile styles (`MAPNIK`, `OpenTopo`, `TilesOverlay.INVERT_COLORS`) and removed `MapsSetupSheet` / `DARK_MAP_STYLE_JSON`.
+  - Updated [gradle/libs.versions.toml](gradle/libs.versions.toml), [build.gradle.kts](build.gradle.kts), [app/build.gradle.kts](app/build.gradle.kts), [AndroidManifest.xml](app/src/main/AndroidManifest.xml) (added `ACCESS_NETWORK_STATE`, removed `com.google.android.geo.API_KEY`), [.env.example](.env.example), and [En237ModelTest.kt](app/src/test/java/com/example/En237ModelTest.kt).
+- Hardened [TripRepository.kt](app/src/main/java/com/example/data/firebase/TripRepository.kt) by extracting `normalizeRiskPriority(...)` and applying it in both `saveAnalyzedTrip` and `migrateGuestTrip` to guarantee `firestore.rules` `isValidPriority` compliance.
+- Added GitHub [README.md](README.md) documenting EcoTread AI features, OpenStreetMap (`osmdroid`) live map, Firestore schema, and build/test setup.
 
-**This session:**
-- Cloned `https://github.com/fr2685411/EcoTread-AI.git` locally and initialized `CONTEXT.md` from repository inspection. No application source files were modified yet.
+**Prior recent commits on `main`:**
+- `86ebeb8` — `docs: add CONTEXT.md for AI Studio and Antigravity relay`
+- `92c07db` — `feat(ui): add map color legend and support sheets for map UI`
+- `a74c234` — `feat(theme): expand theme options with AMOLED and dynamic accent themes`
 
 ---
 
@@ -28,14 +29,14 @@ Recent commits on `main` (latest HEAD: `92c07db`):
 ### Stack & Build Configuration
 - **Platform:** Android (Kotlin + Jetpack Compose + Material 3)
 - **Package / Namespace:** `com.example` (`applicationId = "com.aistudio.ecotread.kxmpzq"`, `minSdk = 24`, `targetSdk = 36`, `compileSdk = 36.1`, Java 11)
-- **Gradle Plugins / Versions (`gradle/libs.versions.toml`):** AGP `9.1.1`, Kotlin `2.4.21`, Compose BOM `2024.09.00`, Firebase BOM `35.1.0`, Google Services `4.5.0`, Secrets Gradle Plugin `2.0.1`, Maps Compose `6.2.1`
-- **Secrets (`.env` / `.env.example`):**
-  - Uses **Firebase AI Logic** with **App Check** attestation (no client-side Gemini API key required).
-  - `MAPS_API_KEY` is read from env or root `.env` (`manifestPlaceholders["MAPS_API_KEY"]`) for Google Maps SDK for Android.
+- **Maps:** OpenStreetMap via `org.osmdroid:osmdroid-android:6.1.20` (`OsmMapHelper` + `MapView` in `LiveMapScreen.kt`) + Overpass / Open-Meteo road & weather intelligence (`LiveRoadConditionRepository.kt`)
+- **Gradle Plugins / Versions (`gradle/libs.versions.toml`):** AGP `9.1.1`, Kotlin `2.4.21`, Compose BOM `2024.09.00`, Firebase BOM `35.1.0`, Google Services `4.5.0`, osmdroid `6.1.20`
+- **Secrets (`.env.example`):**
+  - Uses **Firebase AI Logic** with **App Check** attestation (no client-side Gemini API key or `MAPS_API_KEY` required).
 
 ### Key App Modules (`app/src/main/java/com/example/`)
 - **Navigation & Shell (`MainActivity.kt`, `navigation/`):**
-  - 4 primary HUD destinations: `DriveHudScreen` (`ROUTE_HUD`), `LiveMapScreen` (`ROUTE_LIVE_MAP`), `TripHistoryScreen` (`ROUTE_TRIPS`), `RiskMatrixScreen` (`ROUTE_MATRIX`), plus `AuthScreen`, `AccountCenterSheet`, `VehicleGarageSheet`, `TripReportModalSheet`, `MapLayersSheet`, and `MapSupportSheets`.
+  - 4 primary HUD destinations: `DriveHudScreen` (`ROUTE_HUD`), `LiveMapScreen` (`ROUTE_LIVE_MAP`), `TripHistoryScreen` (`ROUTE_TRIPS`), `RiskMatrixScreen` (`ROUTE_MATRIX`), plus `AuthScreen`, `AccountCenterSheet`, `VehicleGarageSheet`, `TripReportModalSheet`, `MapLayersSheet`, and `CorridorPickerSheet`.
 - **ViewModel & Telemetry (`ui/EcoTreadViewModel.kt`, `data/sensor/LiveTelemetryCollector.kt`):**
   - Collects 3-axis acceleration + GPS speed/location telemetry, manages guest vs. signed-in cloud sync (`ServerSyncState`), vehicle selection (`IndianVehicleCatalog` + custom Gemini-grounded vehicles), and live road condition overlays (`LiveRoadConditionRepository`).
 - **AI Physics & Safety Engine (`data/ai/En237AiEngine.kt`):**
@@ -46,16 +47,12 @@ Recent commits on `main` (latest HEAD: `92c07db`):
 
 ### Firestore Schema (`firebase-blueprint.json`)
 - `/users/{userId}` → `UserProfileRecord`
-  - Driver profile (`userId`, `displayName`, optional `email`/`phoneNumber`), active vehicle (`selectedVehicleId`, `vehicleClass`, `powertrain`, `kerbWeightKg`, `passengerCargoKg`), location defaults (`city`, `corridor`), wear baseline (`priorBrakeWearPercent`, `priorTireWearPercent`), `customVehiclesJson`, synced UI preferences (`themeMode`: `DARK | AMOLED | LIGHT | SYSTEM`, `accentTheme`: `EMERALD_HUD | CYAN_PULSE | AMBER_SPORT | COBALT_EV | VIOLET_TURBO | CRIMSON_GT | MATERIAL_YOU`), and server timestamps (`createdAt`, `updatedAt`).
 - `/users/{userId}/trips/{tripId}` → `TripRecord`
-  - Analyzed EN2-37 trip metrics: route/vehicle metadata, `ecoDrivingScore`, `roadQualityIndex`, `filteredFalsePositivesCount`, brake/tire PM2.5 & PM10 + resuspended dust (`totalPmMg`), incremental wear percentages, `inspectionRequired`, maintenance/eco-speed/hazard advisories, `hotspotCount`, optional `dissipatedKineticEnergyKj` & Search-grounded local AQI fields, and server timestamps.
 - `/users/{userId}/hazards/{hazardId}` → `MunicipalHazardRecord`
-  - Geo-tagged municipal risk matrix tickets linked to `tripId`: `corridor`, `hotspotId`, `lat`, `lng`, `locationLabel`, `riskPriority` (`CRITICAL (P1)` | `HIGH (P2)` | `MODERATE (P3)` | `LOW (P4)`), `detectedDefectType`, `estimatedPm10SpikeMg`, `recommendedAuthorityAction`, optional `jurisdictionAgency`, `status` (`OPEN` | `DISPATCHED` | `RESOLVED`), and server timestamps.
 
 ---
 
 ## 3. Immediate Next Task
-- **Pending user direction:** Repository is freshly cloned on `main` (`92c07db`) with `CONTEXT.md` added locally (not yet committed/pushed).
-- **Before starting new feature work:**
-  1. Open `C:\Users\Altaf\.gemini\antigravity\scratch\EcoTread-AI` as the active workspace in Antigravity (Local mode).
-  2. Decide the next feature/fix to implement, or commit & push `CONTEXT.md` to `origin/main` first.
+- **Local Android build/run prerequisites (if building outside Google AI Studio):**
+  - Install Android SDK (`ANDROID_HOME`, `platforms/android-36`, `build-tools`, `platform-tools`/`adb`, emulator/AVD) and place `app/google-services.json` (excluded from git) if testing Firebase auth/Firestore/AI locally.
+  - Run `assembleDebug` / `testDebugUnitTest` and verify live OSM tile rendering, vehicle marker, route polylines, and hazard markers on device/emulator (or sync to Google AI Studio Build mode to run there).

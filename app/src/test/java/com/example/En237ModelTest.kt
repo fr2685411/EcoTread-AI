@@ -131,27 +131,44 @@ class En237ModelTest {
     }
 
     @Test
-    fun `maps api key validator distinguishes valid AIza keys from AQ tokens and placeholders`() {
+    fun `osm map helper resolves tile sources and dark mode inversion cleanly`() {
         assertEquals(
-            com.example.navigation.MapsKeyStatus.MISSING_OR_PLACEHOLDER,
-            com.example.navigation.MapsSetupHelper.assessMapsApiKey("")
+            org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK,
+            com.example.navigation.OsmMapHelper.tileSourceFor(com.example.navigation.OsmMapStyle.ADAPTIVE)
         )
         assertEquals(
-            com.example.navigation.MapsKeyStatus.MISSING_OR_PLACEHOLDER,
-            com.example.navigation.MapsSetupHelper.assessMapsApiKey("YOUR_GOOGLE_MAPS_API_KEY")
+            org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK,
+            com.example.navigation.OsmMapHelper.tileSourceFor(com.example.navigation.OsmMapStyle.STREET)
         )
         assertEquals(
-            com.example.navigation.MapsKeyStatus.INVALID_TOKEN_FORMAT,
-            com.example.navigation.MapsSetupHelper.assessMapsApiKey("AQ." + "TestInvalidTokenFormatSample123")
+            org.osmdroid.tileprovider.tilesource.TileSourceFactory.OpenTopo,
+            com.example.navigation.OsmMapHelper.tileSourceFor(com.example.navigation.OsmMapStyle.TOPO)
         )
-        val syntheticValidFormat = buildString {
-            append("AI")
-            append("za")
-            append("SyTestFormatValidationOnly00000000000")
-        }
+        assertTrue(
+            com.example.navigation.OsmMapHelper.shouldInvertTiles(
+                com.example.navigation.OsmMapStyle.ADAPTIVE,
+                isDarkTheme = true
+            )
+        )
         assertEquals(
-            com.example.navigation.MapsKeyStatus.VALID_FORMAT,
-            com.example.navigation.MapsSetupHelper.assessMapsApiKey(syntheticValidFormat)
+            false,
+            com.example.navigation.OsmMapHelper.shouldInvertTiles(
+                com.example.navigation.OsmMapStyle.ADAPTIVE,
+                isDarkTheme = false
+            )
+        )
+        assertTrue(
+            com.example.navigation.OsmMapHelper.shouldInvertTiles(
+                com.example.navigation.OsmMapStyle.NIGHT,
+                isDarkTheme = false
+            )
+        )
+        assertEquals(
+            false,
+            com.example.navigation.OsmMapHelper.shouldInvertTiles(
+                com.example.navigation.OsmMapStyle.STREET,
+                isDarkTheme = true
+            )
         )
     }
 

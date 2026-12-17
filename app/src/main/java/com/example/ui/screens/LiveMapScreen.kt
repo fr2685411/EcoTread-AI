@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -12,7 +15,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,7 +44,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.TurnSharpRight
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -58,18 +59,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -77,8 +80,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.example.BuildConfig
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.RoadSurfaceCondition
@@ -88,35 +94,22 @@ import com.example.data.model.WebRoadOverlayState
 import com.example.data.sensor.LiveTelemetryState
 import com.example.navigation.AppDeepLinkTarget
 import com.example.navigation.AppLinks
-import com.example.navigation.MapsKeyStatus
-import com.example.navigation.MapsSetupHelper
+import com.example.navigation.OsmMapHelper
+import com.example.navigation.OsmMapStyle
 import com.example.ui.AnalysisUiState
 import com.example.ui.CloudFeedState
 import com.example.ui.components.CORRIDOR_FOCUS_PRESETS
 import com.example.ui.components.CorridorPickerSheet
-import com.example.ui.components.DARK_MAP_STYLE_JSON
 import com.example.ui.components.MapLayersSheet
-import com.example.ui.components.MapsSetupSheet
 import com.example.ui.components.PriorityBadge
-import com.example.ui.components.SpatialRadarFallbackCanvas
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.MapsInitializer
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.MapStyleOptions
-import com.google.maps.android.compose.Circle
-import com.google.maps.android.compose.GoogleMap
-import com.google.maps.android.compose.MapProperties
-import com.google.maps.android.compose.MapType
-import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.Marker
-import com.google.maps.android.compose.MarkerState
-import com.google.maps.android.compose.Polyline
-import com.google.maps.android.compose.rememberCameraPositionState
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
+import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.TilesOverlay
 import java.util.Locale
 
 private data class MapPinSelection(
@@ -129,6 +122,13 @@ private data class MapPinSelection(
     val trafficBadge: String? = null,
     val roadConditionBadge: String? = null,
     val turnBadge: String? = null
+)
+
+private data class OsmThemeColors(
+    val primaryArgb: Int,
+    val secondaryArgb: Int,
+    val tertiaryArgb: Int,
+    val errorArgb: Int
 )
 
 @Composable
@@ -146,37 +146,14 @@ fun LiveMapScreen(
     onStatusFeedback: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
 
     val hazards = (hazardsState as? CloudFeedState.Success)?.data.orEmpty()
-    val effectiveMapsKey = remember(context) {
-        MapsSetupHelper.resolveEffectiveMapsApiKey(context, BuildConfig.MAPS_API_KEY)
-    }
-    val mapsKeyStatus = remember(effectiveMapsKey) {
-        MapsSetupHelper.assessMapsApiKey(effectiveMapsKey)
-    }
-    val appSha1 = remember(context) { MapsSetupHelper.getSigningSha1Fingerprint(context) }
-
-    var mapTilesLoaded by remember { mutableStateOf(false) }
-    var mapAuthTimedOut by remember { mutableStateOf(false) }
-    var forceTryGoogleMap by remember { mutableStateOf(false) }
 
     var showLayersSheet by remember { mutableStateOf(false) }
     var showCorridorSheet by remember { mutableStateOf(false) }
-    var showMapsSetupSheet by remember { mutableStateOf(false) }
     var isInspectorExpanded by remember { mutableStateOf(false) }
-
-    val renderGoogleMap = mapsKeyStatus == MapsKeyStatus.VALID_FORMAT || forceTryGoogleMap
-
-    LaunchedEffect(renderGoogleMap, mapTilesLoaded) {
-        if (renderGoogleMap && !mapTilesLoaded) {
-            delay(6500L)
-            if (!mapTilesLoaded) {
-                mapAuthTimedOut = true
-            }
-        }
-    }
 
     fun checkLocationPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -187,11 +164,8 @@ fun LiveMapScreen(
     }
 
     var hasLocationPermission by remember { mutableStateOf(checkLocationPermission()) }
-    var mapType by remember { mutableStateOf(MapType.NORMAL) }
+    var mapStyle by remember { mutableStateOf(OsmMapStyle.ADAPTIVE) }
     var trafficEnabled by remember { mutableStateOf(true) }
-    var buildingsEnabled by remember { mutableStateOf(true) }
-    var indoorEnabled by remember { mutableStateOf(true) }
-    var is3dTiltEnabled by remember { mutableStateOf(false) }
     var showRoadConditions by remember { mutableStateOf(true) }
     var showSharpTurns by remember { mutableStateOf(true) }
     var showDemoOverlay by remember { mutableStateOf(false) }
@@ -200,16 +174,36 @@ fun LiveMapScreen(
     var focusCenterLat by remember { mutableDoubleStateOf(focusedDeepLink?.lat ?: liveTelemetry.currentLat) }
     var focusCenterLng by remember { mutableDoubleStateOf(focusedDeepLink?.lng ?: liveTelemetry.currentLng) }
 
-    val initialLatLng = remember(focusedDeepLink, liveTelemetry.currentLat, liveTelemetry.currentLng) {
-        if (focusedDeepLink?.lat != null && focusedDeepLink.lng != null) {
-            LatLng(focusedDeepLink.lat, focusedDeepLink.lng)
-        } else {
-            LatLng(liveTelemetry.currentLat, liveTelemetry.currentLng)
+    val initialLat = focusedDeepLink?.lat ?: liveTelemetry.currentLat
+    val initialLng = focusedDeepLink?.lng ?: liveTelemetry.currentLng
+    val initialZoom = if (focusedDeepLink?.lat != null) 16.0 else 14.0
+
+    val mapView = remember(context) {
+        OsmMapHelper.ensureInitialized(context)
+        MapView(context).apply {
+            setTileSource(OsmMapHelper.tileSourceFor(OsmMapStyle.ADAPTIVE))
+            setMultiTouchControls(true)
+            isTilesScaledToDpi = true
+            minZoomLevel = 3.0
+            maxZoomLevel = 20.0
+            controller.setZoom(initialZoom)
+            controller.setCenter(GeoPoint(initialLat, initialLng))
         }
     }
 
-    val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(initialLatLng, if (focusedDeepLink?.lat != null) 16f else 14f)
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapView.onDetach()
+        }
     }
 
     var selectedPin by remember {
@@ -256,34 +250,12 @@ fun LiveMapScreen(
         }
     }
 
-    suspend fun moveCameraSafely(
+    fun moveCameraSafely(
         lat: Double,
         lng: Double,
-        zoom: Float,
-        durationMs: Int = 550,
-        tiltDegrees: Float = if (is3dTiltEnabled) 45f else 0f
+        zoom: Float
     ) {
-        val dest = LatLng(lat, lng)
-        val targetPos = CameraPosition.Builder()
-            .target(dest)
-            .zoom(zoom)
-            .tilt(tiltDegrees)
-            .build()
-        if (!renderGoogleMap) {
-            cameraPositionState.position = targetPos
-            return
-        }
-        try {
-            MapsInitializer.initialize(context.applicationContext)
-            cameraPositionState.animate(
-                CameraUpdateFactory.newCameraPosition(targetPos),
-                durationMs = durationMs
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            cameraPositionState.position = targetPos
-        }
+        mapView.controller.animateTo(GeoPoint(lat, lng), zoom.toDouble(), 550L)
     }
 
     var centeredFirstLiveFix by remember { mutableStateOf(false) }
@@ -293,7 +265,7 @@ fun LiveMapScreen(
             focusCenterLat = liveTelemetry.currentLat
             focusCenterLng = liveTelemetry.currentLng
             onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
-            moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 15.5f, durationMs = 500)
+            moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 15.5f)
         }
     }
 
@@ -311,7 +283,7 @@ fun LiveMapScreen(
                 hotspotId = target.hotspotId
             )
             onRefreshWebRoadOverlay(target.lat, target.lng)
-            moveCameraSafely(target.lat, target.lng, 16f, durationMs = 600)
+            moveCameraSafely(target.lat, target.lng, 16f)
         }
     }
 
@@ -337,317 +309,77 @@ fun LiveMapScreen(
 
     val demoPreset = remember(vehicleProfile) { JaipurDemoPreset.create(vehicleProfile) }
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.25f
-    val darkMapStyle = remember(isDarkTheme, mapType) {
-        if (isDarkTheme && mapType == MapType.NORMAL) {
-            runCatching { MapStyleOptions(DARK_MAP_STYLE_JSON) }.getOrNull()
-        } else {
-            null
-        }
-    }
+    val osmColors = OsmThemeColors(
+        primaryArgb = MaterialTheme.colorScheme.primary.toArgb(),
+        secondaryArgb = MaterialTheme.colorScheme.secondary.toArgb(),
+        tertiaryArgb = MaterialTheme.colorScheme.tertiary.toArgb(),
+        errorArgb = MaterialTheme.colorScheme.error.toArgb()
+    )
+    val latestWeatherGrip by rememberUpdatedState(webRoadOverlay.weatherGrip.gripCondition)
     val showMapDetails = isInspectorExpanded || selectedPin != null
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (renderGoogleMap) {
-            GoogleMap(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("google_live_map"),
-                cameraPositionState = cameraPositionState,
-                contentPadding = PaddingValues(
-                    top = 114.dp,
-                    bottom = if (showMapDetails) 232.dp else 138.dp,
-                    start = 8.dp,
-                    end = 8.dp
-                ),
-                properties = MapProperties(
-                    isMyLocationEnabled = hasLocationPermission,
-                    mapType = mapType,
-                    mapStyleOptions = darkMapStyle,
-                    isTrafficEnabled = trafficEnabled,
-                    isBuildingEnabled = buildingsEnabled,
-                    isIndoorEnabled = indoorEnabled
-                ),
-                uiSettings = MapUiSettings(
-                    myLocationButtonEnabled = false,
-                    zoomControlsEnabled = false,
-                    compassEnabled = true,
-                    indoorLevelPickerEnabled = indoorEnabled,
-                    tiltGesturesEnabled = true,
-                    rotationGesturesEnabled = true,
-                    scrollGesturesEnabled = true,
-                    zoomGesturesEnabled = true,
-                    mapToolbarEnabled = false
-                ),
-                onMapLoaded = {
-                    mapTilesLoaded = true
-                    mapAuthTimedOut = false
-                },
-                onMapClick = { latLng ->
-                    selectedPin = MapPinSelection(
-                        title = "Pinned Road Spot",
-                        subtitle = "Tap Navigate or Scan Road to inspect",
-                        lat = latLng.latitude,
-                        lng = latLng.longitude,
-                        roadConditionBadge = webRoadOverlay.weatherGrip.gripCondition
-                    )
-                }
-            ) {
-                // Road Surface + Traffic Corridors
-                webRoadOverlay.segments.forEach { seg ->
-                    if (seg.points.size >= 2) {
-                        val polyPoints = seg.points.map { LatLng(it.lat, it.lng) }
-                        val mid = seg.points[seg.points.size / 2]
-
-                        if (showRoadConditions) {
-                            val surfaceColor = when (seg.surfaceCondition) {
-                                RoadSurfaceCondition.SMOOTH_PAVED -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                                RoadSurfaceCondition.WORN_PATCHED -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f)
-                                RoadSurfaceCondition.ROUGH_POTHOLED,
-                                RoadSurfaceCondition.WATERLOGGED_SLICK,
-                                RoadSurfaceCondition.STEEP_GHAT_GRADE -> MaterialTheme.colorScheme.error.copy(alpha = 0.72f)
-                            }
-                            Polyline(
-                                points = polyPoints,
-                                color = surfaceColor,
-                                width = 18f,
-                                clickable = true,
-                                onClick = {
-                                    selectedPin = MapPinSelection(
-                                        title = seg.roadName,
-                                        subtitle = "${seg.surfaceMaterial} · ${seg.sourceTag}",
-                                        lat = mid.lat,
-                                        lng = mid.lng,
-                                        trafficBadge = "${seg.trafficLevel.label} · ${seg.avgSpeedKmh} km/h",
-                                        roadConditionBadge = seg.surfaceCondition.label,
-                                        turnBadge = if (seg.hasSharpTurns) "Sharp Curves Present" else null
-                                    )
-                                }
-                            )
-                        }
-
-                        if (trafficEnabled) {
-                            val trafficColor = when (seg.trafficLevel) {
-                                TrafficLevel.FREE_FLOW -> Color(0xFF10B981)
-                                TrafficLevel.MODERATE -> Color(0xFFF59E0B)
-                                TrafficLevel.HEAVY_CONGESTION -> Color(0xFFF97316)
-                                TrafficLevel.GRIDLOCK -> Color(0xFFEF4444)
-                            }
-                            Polyline(
-                                points = polyPoints,
-                                color = trafficColor,
-                                width = 8f,
-                                clickable = true,
-                                onClick = {
-                                    selectedPin = MapPinSelection(
-                                        title = seg.roadName,
-                                        subtitle = "${seg.surfaceMaterial} · ${seg.sourceTag}",
-                                        lat = mid.lat,
-                                        lng = mid.lng,
-                                        trafficBadge = "${seg.trafficLevel.label} · ${seg.avgSpeedKmh} km/h",
-                                        roadConditionBadge = seg.surfaceCondition.label,
-                                        turnBadge = if (seg.hasSharpTurns) "Sharp Curves Present" else null
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // Sharp Turn & Hairpin Markers
-                if (showSharpTurns) {
-                    webRoadOverlay.sharpTurns.forEach { turn ->
-                        val turnPos = LatLng(turn.lat, turn.lng)
-                        val hue = if (turn.angleDegrees >= 90) {
-                            BitmapDescriptorFactory.HUE_ORANGE
-                        } else {
-                            BitmapDescriptorFactory.HUE_YELLOW
-                        }
-                        Marker(
-                            state = remember(turn.id, turn.lat, turn.lng) { MarkerState(position = turnPos) },
-                            title = "${turn.angleDegrees}° ${turn.turnType.label}: ${turn.title}",
-                            snippet = "Safe ≤${turn.recommendedMaxSpeedKmh} km/h · ${turn.surfaceCondition.label}",
-                            icon = BitmapDescriptorFactory.defaultMarker(hue),
-                            onClick = {
-                                selectedPin = MapPinSelection(
-                                    title = turn.title,
-                                    subtitle = turn.hazardNote,
-                                    lat = turn.lat,
-                                    lng = turn.lng,
-                                    hotspotId = turn.id,
-                                    trafficBadge = turn.trafficLevel.label,
-                                    roadConditionBadge = turn.surfaceCondition.label,
-                                    turnBadge = "${turn.angleDegrees}° ${turn.turnType.label} · ≤${turn.recommendedMaxSpeedKmh} km/h"
-                                )
-                                false
-                            }
-                        )
-                    }
-                }
-
-                // Live Vehicle Route Polyline
-                if (liveTelemetry.routeTrack.size >= 2) {
-                    Polyline(
-                        points = liveTelemetry.routeTrack.map { LatLng(it.lat, it.lng) },
-                        color = MaterialTheme.colorScheme.primary,
-                        width = 10f
-                    )
-                }
-
-                // Live Sensor Captured Events
-                liveTelemetry.capturedEvents.forEach { evt ->
-                    val evtPos = LatLng(evt.lat, evt.lng)
-                    Marker(
-                        state = remember(evt.eventId, evt.lat, evt.lng) { MarkerState(position = evtPos) },
-                        title = "${evt.eventId} · Z:${String.format(Locale.US, "%.1f", evt.verticalZMs2)} m/s²",
-                        snippet = evt.areaHint,
-                        icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_CYAN),
-                        onClick = {
-                            selectedPin = MapPinSelection(
-                                title = evt.areaHint,
-                                subtitle = String.format(
-                                    Locale.US,
-                                    "Live Event %s · Y:%+.1f Z:%.1f m/s²",
-                                    evt.eventId,
-                                    evt.longitudinalYMs2,
-                                    evt.verticalZMs2
-                                ),
-                                lat = evt.lat,
-                                lng = evt.lng,
-                                hotspotId = evt.eventId
-                            )
-                            false
-                        }
-                    )
-                }
-
-                // Municipal Risk Matrix Hazards
-                hazards.forEach { hazard ->
-                    if (hazard.lat != 0.0 || hazard.lng != 0.0) {
-                        val pos = LatLng(hazard.lat, hazard.lng)
-                        val hue = when {
-                            hazard.riskPriority.contains("P1") -> BitmapDescriptorFactory.HUE_RED
-                            hazard.riskPriority.contains("P2") -> BitmapDescriptorFactory.HUE_ORANGE
-                            hazard.riskPriority.contains("P3") -> BitmapDescriptorFactory.HUE_AZURE
-                            else -> BitmapDescriptorFactory.HUE_GREEN
-                        }
-                        Marker(
-                            state = remember(hazard.id, hazard.lat, hazard.lng) { MarkerState(position = pos) },
-                            title = "${hazard.hotspotId}: ${hazard.locationLabel}",
-                            snippet = "${hazard.detectedDefectType} (+${String.format(Locale.US, "%.1f", hazard.estimatedPm10SpikeMg)} mg PM10)",
-                            icon = BitmapDescriptorFactory.defaultMarker(hue),
-                            onClick = {
-                                selectedPin = MapPinSelection(
-                                    title = hazard.locationLabel,
-                                    subtitle = "${hazard.detectedDefectType} · +${String.format(Locale.US, "%.1f", hazard.estimatedPm10SpikeMg)} mg PM10",
-                                    lat = hazard.lat,
-                                    lng = hazard.lng,
-                                    priorityBadge = hazard.riskPriority,
-                                    hotspotId = hazard.hotspotId,
-                                    roadConditionBadge = hazard.detectedDefectType
-                                )
-                                false
-                            }
-                        )
-                        Circle(
-                            center = pos,
-                            radius = if (hazard.riskPriority.contains("P1")) 110.0 else 75.0,
-                            fillColor = if (hazard.riskPriority.contains("P1")) {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
-                            },
-                            strokeColor = if (hazard.riskPriority.contains("P1")) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            },
-                            strokeWidth = 3f
-                        )
-                    }
-                }
-
-                // Deep-link Target Marker
-                if (focusedDeepLink?.lat != null && focusedDeepLink.lng != null) {
-                    val linkPos = LatLng(focusedDeepLink.lat, focusedDeepLink.lng)
-                    Marker(
-                        state = remember(linkPos) { MarkerState(position = linkPos) },
-                        title = focusedDeepLink.label ?: "App Link Location",
-                        snippet = focusedDeepLink.hotspotId ?: "Opened via EcoTread App Link",
-                        icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_VIOLET)
-                    )
-                }
-
-                // Optional Jaipur Reference Corridor Overlay
-                if (showDemoOverlay) {
-                    val demoLatLngs = demoPreset.telemetryEvents.map { LatLng(it.lat, it.lng) }
-                    Polyline(
-                        points = demoLatLngs,
-                        color = MaterialTheme.colorScheme.secondary,
-                        width = 7f
-                    )
-                    demoPreset.telemetryEvents.forEach { evt ->
-                        val p = LatLng(evt.lat, evt.lng)
-                        Marker(
-                            state = remember(evt.eventId) { MarkerState(position = p) },
-                            title = "Demo ${evt.eventId}: ${evt.areaHint}",
-                            snippet = String.format(
-                                Locale.US,
-                                "%.0f→%.0f km/h · Z:%.1f m/s²",
-                                evt.speedBeforeKmh,
-                                evt.speedAfterKmh,
-                                evt.verticalZMs2
-                            ),
-                            icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_YELLOW),
-                            onClick = {
-                                selectedPin = MapPinSelection(
-                                    title = evt.areaHint,
-                                    subtitle = String.format(Locale.US, "Reference Corridor %s · Z:%.1f m/s²", evt.eventId, evt.verticalZMs2),
-                                    lat = evt.lat,
-                                    lng = evt.lng,
-                                    hotspotId = evt.eventId
-                                )
-                                false
-                            }
-                        )
-                    }
-                }
-            }
-        } else {
-            SpatialRadarFallbackCanvas(
-                liveTelemetry = liveTelemetry,
-                hazards = hazards,
-                roadSegments = webRoadOverlay.segments,
-                sharpTurns = webRoadOverlay.sharpTurns,
-                showTrafficLayer = trafficEnabled,
-                showRoadConditionLayer = showRoadConditions,
-                showSharpTurnsLayer = showSharpTurns,
-                demoEvents = demoPreset.telemetryEvents,
-                showDemoOverlay = showDemoOverlay,
-                focusCenterLat = focusCenterLat,
-                focusCenterLng = focusCenterLng,
-                focusedLat = focusedDeepLink?.lat,
-                focusedLng = focusedDeepLink?.lng,
-                focusedLabel = focusedDeepLink?.label,
-                onSelectPin = { hit ->
-                    selectedPin = MapPinSelection(
-                        title = hit.title,
-                        subtitle = hit.subtitle,
-                        lat = hit.lat,
-                        lng = hit.lng,
-                        priorityBadge = hit.priorityBadge,
-                        hotspotId = hit.hotspotId,
-                        trafficBadge = hit.trafficBadge,
-                        roadConditionBadge = hit.roadConditionBadge,
-                        turnBadge = hit.turnBadge
-                    )
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("spatial_radar_fallback_map")
-            )
+    LaunchedEffect(mapStyle, isDarkTheme) {
+        val targetSource = OsmMapHelper.tileSourceFor(mapStyle)
+        if (mapView.tileProvider.tileSource.name() != targetSource.name()) {
+            mapView.setTileSource(targetSource)
         }
+        val invert = OsmMapHelper.shouldInvertTiles(mapStyle, isDarkTheme)
+        mapView.overlayManager.tilesOverlay.setColorFilter(
+            if (invert) TilesOverlay.INVERT_COLORS else null
+        )
+        mapView.invalidate()
+    }
 
-        // Clean Google Maps-Style Top Search / Corridor Pill + 4 Concise Filter Chips
+    LaunchedEffect(
+        mapView,
+        webRoadOverlay,
+        liveTelemetry,
+        hazards,
+        vehicleProfile,
+        focusedDeepLink,
+        trafficEnabled,
+        showRoadConditions,
+        showSharpTurns,
+        showDemoOverlay,
+        demoPreset,
+        osmColors
+    ) {
+        syncOsmMapOverlays(
+            context = context,
+            mapView = mapView,
+            liveTelemetry = liveTelemetry,
+            hazards = hazards,
+            webRoadOverlay = webRoadOverlay,
+            vehicleProfile = vehicleProfile,
+            focusedDeepLink = focusedDeepLink,
+            demoPreset = demoPreset,
+            trafficEnabled = trafficEnabled,
+            showRoadConditions = showRoadConditions,
+            showSharpTurns = showSharpTurns,
+            showDemoOverlay = showDemoOverlay,
+            colors = osmColors,
+            onMapTap = { lat, lng ->
+                selectedPin = MapPinSelection(
+                    title = "Pinned Road Spot",
+                    subtitle = "Tap Navigate or Scan Road to inspect",
+                    lat = lat,
+                    lng = lng,
+                    roadConditionBadge = latestWeatherGrip
+                )
+            },
+            onSelectPin = { pin -> selectedPin = pin }
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("osm_live_map")
+        )
+
+        // Clean Top Search / Corridor Pill + Quick Layer Filter Chips
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -733,19 +465,6 @@ fun LiveMapScreen(
                             )
                         }
                     }
-
-                    if (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT || mapAuthTimedOut) {
-                        IconButton(
-                            onClick = { showMapsSetupSheet = true },
-                            modifier = Modifier.testTag("open_maps_setup_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.WarningAmber,
-                                contentDescription = "Google Maps setup required",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
                 }
             }
 
@@ -823,14 +542,14 @@ fun LiveMapScreen(
             }
         }
 
-        // Top-Right Floating Map Type & Layers Button (Google Maps Position)
+        // Top-Right Floating Map Type & Layers Button
         Surface(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             shape = CircleShape,
             shadowElevation = 4.dp,
             border = BorderStroke(
-                width = if (mapType != MapType.NORMAL) 1.5.dp else 1.dp,
-                color = if (mapType != MapType.NORMAL) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                width = if (mapStyle != OsmMapStyle.ADAPTIVE) 1.5.dp else 1.dp,
+                color = if (mapStyle != OsmMapStyle.ADAPTIVE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
             ),
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -843,8 +562,8 @@ fun LiveMapScreen(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Layers,
-                    contentDescription = "Map type and layers (${mapType.name})",
-                    tint = if (mapType != MapType.NORMAL) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    contentDescription = "Map style and layers (${mapStyle.title})",
+                    tint = if (mapStyle != OsmMapStyle.ADAPTIVE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -876,9 +595,7 @@ fun LiveMapScreen(
                         focusCenterLat = liveTelemetry.currentLat
                         focusCenterLng = liveTelemetry.currentLng
                         onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
-                        scope.launch {
-                            moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 16f)
-                        }
+                        moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 16f)
                     }
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -911,7 +628,6 @@ fun LiveMapScreen(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Compact Tappable Header Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -989,7 +705,6 @@ fun LiveMapScreen(
                         }
                     }
 
-                    // Expandable Pin/Road Details + Share Links
                     AnimatedVisibility(visible = showMapDetails) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -1081,7 +796,6 @@ fun LiveMapScreen(
                         }
                     }
 
-                    // Clean Dual Primary Controls Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1153,35 +867,15 @@ fun LiveMapScreen(
 
     if (showLayersSheet) {
         MapLayersSheet(
-            mapType = mapType,
+            mapStyle = mapStyle,
             trafficEnabled = trafficEnabled,
-            buildingsEnabled = buildingsEnabled,
-            indoorEnabled = indoorEnabled,
-            is3dTiltEnabled = is3dTiltEnabled,
             showRoadConditions = showRoadConditions,
             showSharpTurns = showSharpTurns,
             showDemoOverlay = showDemoOverlay,
-            onSelectMapType = { selectedType ->
-                mapType = selectedType
-                if (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT) {
-                    onStatusFeedback("${selectedType.name} selected — add an 'AIza...' MAPS_API_KEY in Secrets to render Google tiles.")
-                }
+            onSelectMapStyle = { selectedStyle ->
+                mapStyle = selectedStyle
             },
             onToggleTraffic = { trafficEnabled = it },
-            onToggleBuildings = { buildingsEnabled = it },
-            onToggleIndoor = { indoorEnabled = it },
-            onToggle3dTilt = { enabled ->
-                is3dTiltEnabled = enabled
-                scope.launch {
-                    val cur = cameraPositionState.position
-                    moveCameraSafely(
-                        lat = cur.target.latitude,
-                        lng = cur.target.longitude,
-                        zoom = if (cur.zoom > 0f) cur.zoom else 15f,
-                        tiltDegrees = if (enabled) 45f else 0f
-                    )
-                }
-            },
             onToggleRoadConditions = { showRoadConditions = it },
             onToggleSharpTurns = { showSharpTurns = it },
             onToggleDemoOverlay = { showDemoOverlay = it },
@@ -1210,9 +904,7 @@ fun LiveMapScreen(
                     } else null
                 )
                 onRefreshWebRoadOverlay(preset.lat, preset.lng)
-                scope.launch {
-                    moveCameraSafely(preset.lat, preset.lng, preset.zoom)
-                }
+                moveCameraSafely(preset.lat, preset.lng, preset.zoom)
             },
             onToggleDemoOverlay = { enabled ->
                 showDemoOverlay = enabled
@@ -1220,9 +912,7 @@ fun LiveMapScreen(
                     val p = demoPreset.telemetryEvents.first()
                     focusCenterLat = p.lat
                     focusCenterLng = p.lng
-                    scope.launch {
-                        moveCameraSafely(p.lat, p.lng, 13.5f)
-                    }
+                    moveCameraSafely(p.lat, p.lng, 13.5f)
                 }
             },
             onSelectHazard = { hazard ->
@@ -1239,37 +929,364 @@ fun LiveMapScreen(
                     roadConditionBadge = hazard.detectedDefectType
                 )
                 onRefreshWebRoadOverlay(hazard.lat, hazard.lng)
-                scope.launch {
-                    moveCameraSafely(hazard.lat, hazard.lng, 16f)
-                }
+                moveCameraSafely(hazard.lat, hazard.lng, 16f)
             },
             onDismiss = { showCorridorSheet = false }
         )
     }
+}
 
-    if (showMapsSetupSheet) {
-        MapsSetupSheet(
-            mapsKeyStatus = mapsKeyStatus,
-            effectiveMapsKey = effectiveMapsKey,
-            packageName = context.packageName,
-            appSha1 = appSha1,
-            forceTryGoogleMap = forceTryGoogleMap,
-            onCopySha1 = {
-                clipboard.setText(AnnotatedString("${context.packageName} | SHA-1: $appSha1"))
-                onStatusFeedback("Package name and SHA-1 copied.")
-            },
-            onOpenSdkLibrary = {
-                MapsSetupHelper.openCloudConsoleUrl(context, MapsSetupHelper.MAPS_SDK_LIBRARY_URL)
-            },
-            onOpenCredentials = {
-                MapsSetupHelper.openCloudConsoleUrl(context, MapsSetupHelper.MAPS_CREDENTIALS_URL)
-            },
-            onToggleForceGoogleMap = {
-                forceTryGoogleMap = !forceTryGoogleMap
-                mapAuthTimedOut = false
-            },
-            onDismiss = { showMapsSetupSheet = false }
+private fun syncOsmMapOverlays(
+    context: Context,
+    mapView: MapView,
+    liveTelemetry: LiveTelemetryState,
+    hazards: List<MunicipalHazardRecord>,
+    webRoadOverlay: WebRoadOverlayState,
+    vehicleProfile: VehicleProfile,
+    focusedDeepLink: AppDeepLinkTarget?,
+    demoPreset: com.example.data.model.TripTelemetryPayload,
+    trafficEnabled: Boolean,
+    showRoadConditions: Boolean,
+    showSharpTurns: Boolean,
+    showDemoOverlay: Boolean,
+    colors: OsmThemeColors,
+    onMapTap: (Double, Double) -> Unit,
+    onSelectPin: (MapPinSelection) -> Unit
+) {
+    val overlays = mapView.overlays
+    overlays.clear()
+
+    // Base tap receiver added first so markers and polylines above it intercept clicks first.
+    overlays.add(
+        MapEventsOverlay(
+            object : MapEventsReceiver {
+                override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
+                    onMapTap(p.latitude, p.longitude)
+                    return true
+                }
+
+                override fun longPressHelper(p: GeoPoint): Boolean = false
+            }
         )
+    )
+
+    // Road Surface + Traffic Corridors
+    webRoadOverlay.segments.forEach { seg ->
+        if (seg.points.size >= 2) {
+            val polyPoints = seg.points.map { GeoPoint(it.lat, it.lng) }
+            val mid = seg.points[seg.points.size / 2]
+            val selection = MapPinSelection(
+                title = seg.roadName,
+                subtitle = "${seg.surfaceMaterial} · ${seg.sourceTag}",
+                lat = mid.lat,
+                lng = mid.lng,
+                trafficBadge = "${seg.trafficLevel.label} · ${seg.avgSpeedKmh} km/h",
+                roadConditionBadge = seg.surfaceCondition.label,
+                turnBadge = if (seg.hasSharpTurns) "Sharp Curves Present" else null
+            )
+
+            if (showRoadConditions) {
+                val surfaceColor = when (seg.surfaceCondition) {
+                    RoadSurfaceCondition.SMOOTH_PAVED -> Color(colors.primaryArgb).copy(alpha = 0.65f).toArgb()
+                    RoadSurfaceCondition.WORN_PATCHED -> Color(colors.secondaryArgb).copy(alpha = 0.72f).toArgb()
+                    RoadSurfaceCondition.ROUGH_POTHOLED,
+                    RoadSurfaceCondition.WATERLOGGED_SLICK,
+                    RoadSurfaceCondition.STEEP_GHAT_GRADE -> Color(colors.errorArgb).copy(alpha = 0.72f).toArgb()
+                }
+                overlays.add(
+                    buildClickablePolyline(
+                        mapView = mapView,
+                        points = polyPoints,
+                        colorInt = surfaceColor,
+                        strokeWidth = 16f
+                    ) {
+                        onSelectPin(selection)
+                    }
+                )
+            }
+
+            if (trafficEnabled) {
+                val trafficColor = when (seg.trafficLevel) {
+                    TrafficLevel.FREE_FLOW -> 0xFF10B981.toInt()
+                    TrafficLevel.MODERATE -> 0xFFF59E0B.toInt()
+                    TrafficLevel.HEAVY_CONGESTION -> 0xFFF97316.toInt()
+                    TrafficLevel.GRIDLOCK -> 0xFFEF4444.toInt()
+                }
+                overlays.add(
+                    buildClickablePolyline(
+                        mapView = mapView,
+                        points = polyPoints,
+                        colorInt = trafficColor,
+                        strokeWidth = 8f
+                    ) {
+                        onSelectPin(selection)
+                    }
+                )
+            }
+        }
+    }
+
+    // Live Vehicle Route Polyline
+    if (liveTelemetry.routeTrack.size >= 2) {
+        overlays.add(
+            buildClickablePolyline(
+                mapView = mapView,
+                points = liveTelemetry.routeTrack.map { GeoPoint(it.lat, it.lng) },
+                colorInt = colors.primaryArgb,
+                strokeWidth = 10f
+            ) {}
+        )
+    }
+
+    // Optional Jaipur Reference Corridor Polyline + Markers
+    if (showDemoOverlay) {
+        overlays.add(
+            buildClickablePolyline(
+                mapView = mapView,
+                points = demoPreset.telemetryEvents.map { GeoPoint(it.lat, it.lng) },
+                colorInt = colors.secondaryArgb,
+                strokeWidth = 7f
+            ) {}
+        )
+        demoPreset.telemetryEvents.forEach { evt ->
+            overlays.add(
+                buildPinMarker(
+                    context = context,
+                    mapView = mapView,
+                    position = GeoPoint(evt.lat, evt.lng),
+                    title = "Demo ${evt.eventId}: ${evt.areaHint}",
+                    snippet = String.format(
+                        Locale.US,
+                        "%.0f→%.0f km/h · Z:%.1f m/s²",
+                        evt.speedBeforeKmh,
+                        evt.speedAfterKmh,
+                        evt.verticalZMs2
+                    ),
+                    colorInt = 0xFFEAB308.toInt()
+                ) {
+                    onSelectPin(
+                        MapPinSelection(
+                            title = evt.areaHint,
+                            subtitle = String.format(Locale.US, "Reference Corridor %s · Z:%.1f m/s²", evt.eventId, evt.verticalZMs2),
+                            lat = evt.lat,
+                            lng = evt.lng,
+                            hotspotId = evt.eventId
+                        )
+                    )
+                }
+            )
+        }
+    }
+
+    // Municipal Risk Matrix Hazard Zones + Markers
+    hazards.forEach { hazard ->
+        if (hazard.lat != 0.0 || hazard.lng != 0.0) {
+            val pos = GeoPoint(hazard.lat, hazard.lng)
+            val isP1 = hazard.riskPriority.contains("P1")
+            val zoneColorInt = if (isP1) colors.errorArgb else colors.secondaryArgb
+            val circle = Polygon(mapView).apply {
+                points = Polygon.pointsAsCircle(pos, if (isP1) 110.0 else 75.0)
+                fillPaint.color = Color(zoneColorInt).copy(alpha = if (isP1) 0.16f else 0.14f).toArgb()
+                outlinePaint.color = zoneColorInt
+                outlinePaint.strokeWidth = 3f
+            }
+            overlays.add(circle)
+
+            val pinColor = when {
+                isP1 -> 0xFFEF4444.toInt()
+                hazard.riskPriority.contains("P2") -> 0xFFF97316.toInt()
+                hazard.riskPriority.contains("P3") -> 0xFF0EA5E9.toInt()
+                else -> 0xFF10B981.toInt()
+            }
+            overlays.add(
+                buildPinMarker(
+                    context = context,
+                    mapView = mapView,
+                    position = pos,
+                    title = "${hazard.hotspotId}: ${hazard.locationLabel}",
+                    snippet = "${hazard.detectedDefectType} (+${String.format(Locale.US, "%.1f", hazard.estimatedPm10SpikeMg)} mg PM10)",
+                    colorInt = pinColor
+                ) {
+                    onSelectPin(
+                        MapPinSelection(
+                            title = hazard.locationLabel,
+                            subtitle = "${hazard.detectedDefectType} · +${String.format(Locale.US, "%.1f", hazard.estimatedPm10SpikeMg)} mg PM10",
+                            lat = hazard.lat,
+                            lng = hazard.lng,
+                            priorityBadge = hazard.riskPriority,
+                            hotspotId = hazard.hotspotId,
+                            roadConditionBadge = hazard.detectedDefectType
+                        )
+                    )
+                }
+            )
+        }
+    }
+
+    // Sharp Turn & Hairpin Markers
+    if (showSharpTurns) {
+        webRoadOverlay.sharpTurns.forEach { turn ->
+            val pinColor = if (turn.angleDegrees >= 90) 0xFFF97316.toInt() else 0xFFEAB308.toInt()
+            overlays.add(
+                buildPinMarker(
+                    context = context,
+                    mapView = mapView,
+                    position = GeoPoint(turn.lat, turn.lng),
+                    title = "${turn.angleDegrees}° ${turn.turnType.label}: ${turn.title}",
+                    snippet = "Safe ≤${turn.recommendedMaxSpeedKmh} km/h · ${turn.surfaceCondition.label}",
+                    colorInt = pinColor
+                ) {
+                    onSelectPin(
+                        MapPinSelection(
+                            title = turn.title,
+                            subtitle = turn.hazardNote,
+                            lat = turn.lat,
+                            lng = turn.lng,
+                            hotspotId = turn.id,
+                            trafficBadge = turn.trafficLevel.label,
+                            roadConditionBadge = turn.surfaceCondition.label,
+                            turnBadge = "${turn.angleDegrees}° ${turn.turnType.label} · ≤${turn.recommendedMaxSpeedKmh} km/h"
+                        )
+                    )
+                }
+            )
+        }
+    }
+
+    // Live Sensor Captured Events
+    liveTelemetry.capturedEvents.forEach { evt ->
+        overlays.add(
+            buildPinMarker(
+                context = context,
+                mapView = mapView,
+                position = GeoPoint(evt.lat, evt.lng),
+                title = "${evt.eventId} · Z:${String.format(Locale.US, "%.1f", evt.verticalZMs2)} m/s²",
+                snippet = evt.areaHint,
+                colorInt = 0xFF06B6D4.toInt()
+            ) {
+                onSelectPin(
+                    MapPinSelection(
+                        title = evt.areaHint,
+                        subtitle = String.format(
+                            Locale.US,
+                            "Live Event %s · Y:%+.1f Z:%.1f m/s²",
+                            evt.eventId,
+                            evt.longitudinalYMs2,
+                            evt.verticalZMs2
+                        ),
+                        lat = evt.lat,
+                        lng = evt.lng,
+                        hotspotId = evt.eventId
+                    )
+                )
+            }
+        )
+    }
+
+    // Deep-link Target Marker
+    if (focusedDeepLink?.lat != null && focusedDeepLink.lng != null) {
+        overlays.add(
+            buildPinMarker(
+                context = context,
+                mapView = mapView,
+                position = GeoPoint(focusedDeepLink.lat, focusedDeepLink.lng),
+                title = focusedDeepLink.label ?: "App Link Location",
+                snippet = focusedDeepLink.hotspotId ?: "Opened via EcoTread App Link",
+                colorInt = colors.tertiaryArgb
+            ) {
+                onSelectPin(
+                    MapPinSelection(
+                        title = focusedDeepLink.label ?: "Linked Hotspot",
+                        subtitle = focusedDeepLink.hotspotId?.let { "App Link · $it" } ?: "Deep-linked coordinate",
+                        lat = focusedDeepLink.lat,
+                        lng = focusedDeepLink.lng,
+                        priorityBadge = focusedDeepLink.priorityFilter,
+                        hotspotId = focusedDeepLink.hotspotId
+                    )
+                )
+            }
+        )
+    }
+
+    // Active Vehicle Marker
+    overlays.add(
+        buildPinMarker(
+            context = context,
+            mapView = mapView,
+            position = GeoPoint(liveTelemetry.currentLat, liveTelemetry.currentLng),
+            title = if (liveTelemetry.hasGpsFix) vehicleProfile.vehicleClass else "${vehicleProfile.vehicleClass} (Standby)",
+            snippet = String.format(
+                Locale.US,
+                "%.0f km/h · %.2f km · %s",
+                liveTelemetry.speedKmh,
+                liveTelemetry.distanceKm,
+                vehicleProfile.powertrain.displayLabel
+            ),
+            colorInt = if (liveTelemetry.isRecording) colors.errorArgb else colors.primaryArgb,
+            sizeDp = 22
+        ) {
+            onSelectPin(
+                MapPinSelection(
+                    title = vehicleProfile.vehicleClass,
+                    subtitle = String.format(
+                        Locale.US,
+                        "%.0f km/h · %.2f km · %s",
+                        liveTelemetry.speedKmh,
+                        liveTelemetry.distanceKm,
+                        vehicleProfile.powertrain.displayLabel
+                    ),
+                    lat = liveTelemetry.currentLat,
+                    lng = liveTelemetry.currentLng,
+                    roadConditionBadge = webRoadOverlay.weatherGrip.gripCondition
+                )
+            )
+        }
+    )
+
+    mapView.invalidate()
+}
+
+private fun buildClickablePolyline(
+    mapView: MapView,
+    points: List<GeoPoint>,
+    colorInt: Int,
+    strokeWidth: Float,
+    onClick: () -> Unit
+): Polyline = Polyline(mapView).apply {
+    setPoints(points)
+    outlinePaint.color = colorInt
+    outlinePaint.strokeWidth = strokeWidth
+    outlinePaint.strokeCap = Paint.Cap.ROUND
+    setOnClickListener { _, _, _ ->
+        onClick()
+        true
+    }
+}
+
+private fun buildPinMarker(
+    context: Context,
+    mapView: MapView,
+    position: GeoPoint,
+    title: String,
+    snippet: String,
+    colorInt: Int,
+    sizeDp: Int = 18,
+    onClick: () -> Unit
+): Marker = Marker(mapView).apply {
+    this.position = position
+    this.title = title
+    this.snippet = snippet
+    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+    icon = OsmMapHelper.createPinDrawable(
+        context = context,
+        fillColorInt = colorInt,
+        strokeColorInt = AndroidColor.WHITE,
+        sizeDp = sizeDp
+    )
+    setOnMarkerClickListener { marker, _ ->
+        onClick()
+        marker.showInfoWindow()
+        true
     }
 }
 

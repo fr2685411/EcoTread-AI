@@ -4,7 +4,6 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
 
@@ -20,18 +19,6 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    val dotEnvMapsKey = rootProject.file(".env")
-      .takeIf { it.exists() }
-      ?.readLines()
-      ?.firstOrNull { it.trimStart().startsWith("MAPS_API_KEY=") }
-      ?.substringAfter("=")
-      ?.trim()
-      ?.trim('"', '\'')
-      .orEmpty()
-    val resolvedMapsKey = System.getenv("MAPS_API_KEY")?.trim().orEmpty()
-      .ifEmpty { dotEnvMapsKey }
-      .ifEmpty { "YOUR_GOOGLE_MAPS_API_KEY" }
-    manifestPlaceholders["MAPS_API_KEY"] = resolvedMapsKey
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -82,14 +69,6 @@ android {
   }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
-
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
@@ -133,8 +112,7 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)
   implementation(libs.play.services.location)
-  implementation(libs.play.services.maps)
-  implementation(libs.maps.compose)
+  implementation(libs.osmdroid.android)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
