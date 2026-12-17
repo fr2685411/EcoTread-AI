@@ -1,12 +1,17 @@
 package com.example.data.ai
 
 import android.util.Log
+import com.example.data.model.AppAssistantContext
+import com.example.data.model.AssistantActionId
+import com.example.data.model.AssistantMessage
+import com.example.data.model.AssistantReply
 import com.example.data.model.En237AnalysisReport
 import com.example.data.model.IndianVehicleSpec
 import com.example.data.model.LocalAqiContext
 import com.example.data.model.PowertrainType
 import com.example.data.model.TripTelemetryPayload
 import com.example.data.model.VehicleSegment
+import com.example.data.model.buildLocalAssistantGuidance
 import com.example.data.model.parseEn237Report
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -155,6 +160,38 @@ private val EN237_RESPONSE_SCHEMA = Schema.obj(
     )
 )
 
+private val ASSISTANT_SYSTEM_INSTRUCTION = content {
+    text(
+        """
+        You are the in-app EcoTread AI Copilot guiding drivers through EcoTread AI (ENIGMA 2.0 EN2-37).
+        You always receive a live `app_context` JSON snapshot describing the user's current tab, active vehicle, brake/tire wear %, logged trips, open hazards, and weather/road grip.
+
+        ### APP FEATURES & NAVIGATION
+        - **Drive HUD (`ROUTE_HUD`)**: Shows live speed, 3-axis accelerometer waveform & X/Y/Z forces, `Live Drive` vs `Jaipur Demo` mode switcher, `Walk & Stop Indoor Test (3-Axis)`, `Cumulative Pad & Tire Health` bars (inspection alerts at >=75% brake or >=70% tire wear), and `Garage` button.
+        - **Live Map (`ROUTE_LIVE_MAP`)**: Interactive OpenStreetMap (`osmdroid`) with zero API key needed. Shows live vehicle marker, recorded route polylines, Overpass road surface & traffic overlays, sharp-turn alerts, P1–P4 hazard circles/pins, Corridor quick-jump presets, Map Style Layers (Adaptive, OSM Street, OpenTopo, Night Invert), Share Link, and external Navigate.
+        - **Trips (`ROUTE_TRIPS`)**: Emissions trend chart, total PM2.5/PM10 & eco-score stats, tap any trip to open full EN2-37 AI report & local AQI context, or delete trips.
+        - **Matrix (`ROUTE_MATRIX`)**: Municipal Risk Matrix tickets routed to JDA, JMC, or NHAI with P1–P4 priority filters, jump-to-map, share deep links, and workflow status advancement (`OPEN` -> `DISPATCHED` -> `RESOLVED`).
+        - **Vehicle Garage**: 40+ Indian vehicles (2Ws, e-rickshaws, cars, SUVs, EVs), passenger/cargo mass adjustment, and custom Search-grounded vehicle spec lookup.
+        - **Account & Theme Studio**: Google Sign-In / Mobile OTP cloud sync (or Guest local-only mode with automatic migration on sign-in), Dark / OLED / Light / Auto display modes, and 7 HUD accent palettes.
+
+        ### RESPONSE RULES
+        1. Be concise, friendly, practical, and directly reference numbers or items from `app_context` when relevant.
+        2. Never claim brakes/tires are guaranteed safe and never provide DIY brake/mechanical repair instructions; advise certified service center inspection when wear is high.
+        3. Suggest 1 to 3 relevant `suggested_actions` from the enum so the user can tap directly to jump to that feature.
+        """.trimIndent()
+    )
+}
+
+private val ASSISTANT_RESPONSE_SCHEMA = Schema.obj(
+    properties = mapOf(
+        "reply" to Schema.string("Concise, helpful answer guiding the user in plain language (2-4 sentences)."),
+        "suggested_actions" to Schema.array(
+            items = Schema.enumeration(values = AssistantActionId.entries.map { it.name }),
+            description = "1 to 3 relevant in-app navigation/action buttons."
+        )
+    )
+)
+
 class En237AiEngine {
 
     private fun buildConfig(level: ThinkingLevel) = generationConfig {
@@ -201,6 +238,20 @@ class En237AiEngine {
             generationConfig = buildPlainJsonConfig(level)
         )
 
+    private fun createAssistantModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = ASSISTANT_RESPONSE_SCHEMA
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = ASSISTANT_SYSTEM_INSTRUCTION
+        )
+
     private val primaryModel by lazy {
         createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
     }
@@ -223,6 +274,14 @@ class En237AiEngine {
 
     private val secondaryLookupFallbackModel by lazy {
         createPlainJsonModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    private val primaryAssistantModel by lazy {
+        createAssistantModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackAssistantModel by lazy {
+        createAssistantModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
     private fun isAppCheckOrAuthFailure(e: Exception): Boolean {
@@ -311,6 +370,67 @@ class En237AiEngine {
             dissipatedKineticEnergyKj = payload.totalDissipatedKineticEnergyKj,
             localAqiContext = aqiContext
         )
+    }
+
+    suspend fun askAppAssistant(
+        question: String,
+        appContext: AppAssistantContext,
+        recentHistory: List<AssistantMessage> = emptyList()
+    ): AssistantReply {
+        val cleanQuestion = question.trim()
+        if (cleanQuestion.isBlank()) {
+            return buildLocalAssistantGuidance("", appContext, cloudUnavailableNote = false)
+        }
+
+        val historyText = recentHistory.takeLast(6).joinToString("\n") { msg ->
+            val role = if (msg.isUser) "User" else "Assistant"
+            "$role: ${msg.text.take(260)}"
+        }
+        val prompt = buildString {
+            append("app_context:\n")
+            append(appContext.toContextJson())
+            if (historyText.isNotBlank()) {
+                append("\n\nrecent_conversation:\n")
+                append(historyText)
+            }
+            append("\n\nuser_question:\n")
+            append(cleanQuestion)
+        }
+
+        return try {
+            val response = runWithFallback(
+                primary = primaryAssistantModel,
+                fallback = fallbackAssistantModel,
+                primaryTimeoutMs = 15_000L,
+                fallbackTimeoutMs = 18_000L
+            ) { model, _ ->
+                model.generateContent(prompt)
+            }
+            val json = extractJsonObject(response.text.orEmpty())
+            val replyText = json.optString("reply").trim()
+            if (replyText.isBlank()) {
+                return buildLocalAssistantGuidance(cleanQuestion, appContext, cloudUnavailableNote = true)
+            }
+            val actionsArray = json.optJSONArray("suggested_actions")
+            val actions = buildList {
+                if (actionsArray != null) {
+                    for (i in 0 until actionsArray.length()) {
+                        AssistantActionId.fromRaw(actionsArray.optString(i))?.let { add(it) }
+                    }
+                }
+            }.distinct().take(3)
+
+            AssistantReply(
+                text = replyText,
+                actions = actions,
+                isCloudAi = true
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud AI assistant unavailable; falling back to local context guide", e)
+            buildLocalAssistantGuidance(cleanQuestion, appContext, cloudUnavailableNote = true)
+        }
     }
 
     suspend fun lookupCustomVehicleWithSearch(query: String): IndianVehicleSpec {

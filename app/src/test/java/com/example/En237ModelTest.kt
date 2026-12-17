@@ -314,5 +314,43 @@ class En237ModelTest {
         assertTrue(advisory.isCritical)
         assertTrue(advisory.subtitle.contains("JDA"))
     }
+
+    @Test
+    fun `assistant context serializes live metrics and local guide suggests relevant actions`() {
+        val ctx = com.example.data.model.AppAssistantContext(
+            currentRoute = "drive_hud",
+            isGuestMode = false,
+            vehicleClass = "Tata Nexon Fearless",
+            powertrainLabel = "ICE Petrol",
+            estimatedMassKg = 1405,
+            brakeWearPercent = 76.2,
+            tireWearPercent = 41.0,
+            inspectionAlertActive = true,
+            loggedTripsCount = 3,
+            totalDissipatedEnergyKj = 420.0,
+            isRecording = false,
+            speedKmh = 0.0,
+            capturedEventsCount = 0,
+            hasGpsFix = true,
+            openHazardsCount = 2,
+            criticalP1Count = 1,
+            topHazardLabel = "Durgapura Flyover",
+            latestTripSummary = "Tonk Rd (Eco 72/100)",
+            weatherGripSummary = "Dry High-Grip Asphalt",
+            sharpTurnsCount = 7
+        )
+        val json = ctx.toContextJson()
+        assertTrue(json.contains("Tata Nexon Fearless"))
+        assertTrue(json.contains("76.2"))
+
+        val wearReply = com.example.data.model.buildLocalAssistantGuidance("How is my brake wear?", ctx)
+        assertTrue(wearReply.text.contains("76.2%"))
+        assertTrue(wearReply.text.contains("certified service center"))
+        assertTrue(wearReply.actions.contains(com.example.data.model.AssistantActionId.OPEN_GARAGE))
+
+        val mapReply = com.example.data.model.buildLocalAssistantGuidance("Show OpenStreetMap features", ctx)
+        assertTrue(mapReply.text.contains("OpenStreetMap"))
+        assertTrue(mapReply.actions.contains(com.example.data.model.AssistantActionId.OPEN_LIVE_MAP))
+    }
 }
 

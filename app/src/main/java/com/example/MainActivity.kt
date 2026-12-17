@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.History
@@ -91,6 +92,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.ai.En237AiEngine
 import com.example.data.firebase.TripRepository
+import com.example.data.model.AssistantActionId
 import com.example.data.prefs.AppPreferencesState
 import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.HudAccentTheme
@@ -106,6 +108,7 @@ import com.example.ui.auth.authStateFlow
 import com.example.ui.auth.buildSavedAccountEntry
 import com.example.ui.components.AccountCenterSheet
 import com.example.ui.components.AppOpeningSplash
+import com.example.ui.components.EcoTreadAssistantSheet
 import com.example.ui.components.TripReportModalSheet
 import com.example.ui.components.VehicleGarageSheet
 import com.example.ui.screens.DriveHudScreen
@@ -361,6 +364,8 @@ fun MainHudScaffold(
     val selectedReport by viewModel.selectedReport.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val webRoadOverlay by viewModel.webRoadOverlay.collectAsStateWithLifecycle()
+    val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
+    val assistantLoading by viewModel.assistantLoading.collectAsStateWithLifecycle()
 
     LaunchedEffect(
         userDisplayName,
@@ -380,6 +385,7 @@ fun MainHudScaffold(
 
     var showVehicleConfig by remember { mutableStateOf(false) }
     var showAccountCenter by remember { mutableStateOf(false) }
+    var showAssistantSheet by remember { mutableStateOf(false) }
     var localSnackbar by remember { mutableStateOf<String?>(null) }
     var focusedMapTarget by remember { mutableStateOf<AppDeepLinkTarget?>(null) }
     var initialMatrixFilter by remember { mutableStateOf<String?>(null) }
@@ -442,6 +448,17 @@ fun MainHudScaffold(
                     },
                     actions = {
                         IconButton(
+                            onClick = { showAssistantSheet = true },
+                            modifier = Modifier.testTag("open_ai_assistant_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "Open EcoTread AI Guide",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        IconButton(
                             onClick = {
                                 val modes = ThemeMode.entries
                                 val next = modes[(modes.indexOf(prefsState.themeMode) + 1) % modes.size]
@@ -454,7 +471,7 @@ fun MainHudScaffold(
                                 ThemeMode.DARK -> Icons.Filled.DarkMode
                                 ThemeMode.AMOLED -> Icons.Filled.Contrast
                                 ThemeMode.LIGHT -> Icons.Filled.LightMode
-                                ThemeMode.SYSTEM -> Icons.Filled.AutoAwesome
+                                ThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
                             }
                             Icon(
                                 imageVector = modeIcon,
@@ -760,6 +777,42 @@ fun MainHudScaffold(
                 navigateTo(AppLinkConstants.ROUTE_LIVE_MAP)
             },
             onDismiss = { viewModel.closeReportModal() }
+        )
+    }
+
+    if (showAssistantSheet) {
+        val routeLabel = when (currentRoute) {
+            AppLinkConstants.ROUTE_HUD -> "Drive HUD"
+            AppLinkConstants.ROUTE_LIVE_MAP -> "Live Map"
+            AppLinkConstants.ROUTE_TRIPS -> "Trips"
+            AppLinkConstants.ROUTE_MATRIX -> "Risk Matrix"
+            else -> "EcoTread"
+        }
+        EcoTreadAssistantSheet(
+            messages = assistantMessages,
+            isLoading = assistantLoading,
+            vehicleProfile = vehicleProfile,
+            currentRouteLabel = routeLabel,
+            onSendMessage = { question ->
+                viewModel.sendAssistantQuery(question, currentRoute)
+            },
+            onExecuteAction = { action ->
+                showAssistantSheet = false
+                when (action) {
+                    AssistantActionId.OPEN_DRIVE_HUD -> navigateTo(AppLinkConstants.ROUTE_HUD)
+                    AssistantActionId.OPEN_LIVE_MAP -> navigateTo(AppLinkConstants.ROUTE_LIVE_MAP)
+                    AssistantActionId.OPEN_TRIPS -> navigateTo(AppLinkConstants.ROUTE_TRIPS)
+                    AssistantActionId.OPEN_MATRIX -> navigateTo(AppLinkConstants.ROUTE_MATRIX)
+                    AssistantActionId.OPEN_GARAGE -> showVehicleConfig = true
+                    AssistantActionId.RUN_JAIPUR_DEMO -> {
+                        navigateTo(AppLinkConstants.ROUTE_HUD)
+                        viewModel.runJaipurDemo()
+                    }
+                    AssistantActionId.OPEN_ACCOUNT_SYNC -> showAccountCenter = true
+                }
+            },
+            onClearChat = { viewModel.clearAssistantChat() },
+            onDismiss = { showAssistantSheet = false }
         )
     }
 }

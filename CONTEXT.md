@@ -4,6 +4,7 @@
 > 1. Always `git pull origin main` before your first prompt in either Google AI Studio or Antigravity.
 > 2. Update this `CONTEXT.md` right before committing and pushing so the next tool has full context.
 > 3. Work on `main` (Local mode in Antigravity — avoid worktrees unless merging back into `main` first).
+> 4. Always commit and push to `origin/main` after a successful build/run verification.
 
 ---
 
@@ -20,6 +21,7 @@
 - Hardened Firebase startup in [MainActivity.kt](app/src/main/java/com/example/MainActivity.kt), [GoogleAuthHelper.kt](app/src/main/java/com/example/ui/auth/GoogleAuthHelper.kt), [TripRepository.kt](app/src/main/java/com/example/data/firebase/TripRepository.kt), and [FirestoreErrorHandler.kt](app/src/main/java/com/example/data/firebase/FirestoreErrorHandler.kt) so the app compiles and launches cleanly into Guest Mode + Live OpenStreetMap even when gitignored `app/google-services.json` is absent locally.
 - Fixed narrow-screen text overflow and made layouts responsive using `FlowRow` and `BoxWithConstraints` across [DriveHudScreen.kt](app/src/main/java/com/example/ui/screens/DriveHudScreen.kt), [LiveMapScreen.kt](app/src/main/java/com/example/ui/screens/LiveMapScreen.kt), [TripHistoryScreen.kt](app/src/main/java/com/example/ui/screens/TripHistoryScreen.kt), [RiskMatrixScreen.kt](app/src/main/java/com/example/ui/screens/RiskMatrixScreen.kt), and [MainActivity.kt](app/src/main/java/com/example/MainActivity.kt).
 - Added animated cold-start opening splash ([AppSplashOverlay.kt](app/src/main/java/com/example/ui/components/AppSplashOverlay.kt) with radar pulse rings, spring logo, subsystem chips, and sweep progress), smooth `NavHost` tab transitions + live recording indicator dot in [MainActivity.kt](app/src/main/java/com/example/MainActivity.kt), and restructured [DriveHudScreen.kt](app/src/main/java/com/example/ui/screens/DriveHudScreen.kt) with a compact cloud sync pill, primary Hero Cockpit above the fold (`Live Drive` / `Jaipur Demo` switcher, collapsible 3-axis oscilloscope drawer), full-width Vehicle Garage card, animated wear bars, and a 3-step quick guide.
+- Added context-aware in-app AI Assistant ([AssistantModels.kt](app/src/main/java/com/example/data/model/AssistantModels.kt), [EcoTreadAssistantSheet.kt](app/src/main/java/com/example/ui/components/EcoTreadAssistantSheet.kt), `En237AiEngine.askAppAssistant`, `EcoTreadViewModel.sendAssistantQuery`, and TopAppBar AI Guide button in [MainActivity.kt](app/src/main/java/com/example/MainActivity.kt)) with live vehicle/wear/trip/hazard/map context, clickable in-app navigation actions, and on-device fallback guidance, plus unit tests in [En237ModelTest.kt](app/src/test/java/com/example/En237ModelTest.kt).
 - Verified `testDebugUnitTest` (17/17 tests passing) and `assembleDebug` locally, and verified live `osmdroid` OpenStreetMap tiles, active vehicle marker, and Drive HUD layout on physical device `RMX5250IN` (`R8W4BA9XORSK9H9X`).
 
 **Prior recent commits on `main`:**

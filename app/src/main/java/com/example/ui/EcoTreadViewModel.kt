@@ -5,6 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.En237AiEngine
 import com.example.data.firebase.TripRepository
+import com.example.data.model.AppAssistantContext
+import com.example.data.model.AssistantActionId
+import com.example.data.model.AssistantMessage
 import com.example.data.model.CumulativeWearSummary
 import com.example.data.model.DriverHazardAdvisory
 import com.example.data.model.En237AnalysisReport
@@ -201,6 +204,14 @@ class EcoTreadViewModel(
 
     private val _selectedReport = MutableStateFlow<ReportModalData?>(null)
     val selectedReport: StateFlow<ReportModalData?> = _selectedReport.asStateFlow()
+
+    private val _assistantMessages = MutableStateFlow(
+        listOf(initialAssistantGreeting(initialVehicleId))
+    )
+    val assistantMessages: StateFlow<List<AssistantMessage>> = _assistantMessages.asStateFlow()
+
+    private val _assistantLoading = MutableStateFlow(false)
+    val assistantLoading: StateFlow<Boolean> = _assistantLoading.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -706,6 +717,97 @@ class EcoTreadViewModel(
 
     fun consumeSnackbar() {
         _snackbarMessage.value = null
+    }
+
+    fun sendAssistantQuery(question: String, currentRoute: String) {
+        val clean = question.trim()
+        if (clean.isBlank() || _assistantLoading.value) return
+        val userMsg = AssistantMessage(
+            id = "u_${System.currentTimeMillis()}",
+            isUser = true,
+            text = clean
+        )
+        val historySnapshot = _assistantMessages.value
+        _assistantMessages.value = historySnapshot + userMsg
+        _assistantLoading.value = true
+
+        viewModelScope.launch {
+            try {
+                val contextSnapshot = buildAssistantContext(currentRoute)
+                val reply = aiEngine.askAppAssistant(
+                    question = clean,
+                    appContext = contextSnapshot,
+                    recentHistory = historySnapshot
+                )
+                val botMsg = AssistantMessage(
+                    id = "a_${System.currentTimeMillis()}",
+                    isUser = false,
+                    text = reply.text,
+                    actions = reply.actions,
+                    isCloudAi = reply.isCloudAi
+                )
+                _assistantMessages.value = _assistantMessages.value + botMsg
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _assistantLoading.value = false
+            }
+        }
+    }
+
+    fun clearAssistantChat() {
+        _assistantMessages.value = listOf(initialAssistantGreeting(_vehicleProfile.value.vehicleId))
+    }
+
+    private fun buildAssistantContext(currentRoute: String): AppAssistantContext {
+        val profile = _vehicleProfile.value
+        val wear = cumulativeWearState.value
+        val telemetry = liveTelemetry.value
+        val trips = (tripsState.value as? CloudFeedState.Success)?.data.orEmpty()
+        val hazards = (hazardsState.value as? CloudFeedState.Success)?.data.orEmpty()
+        val openHazards = hazards.filter { HazardStatus.fromRaw(it.status) != HazardStatus.RESOLVED }
+        val p1Count = openHazards.count { it.riskPriority.contains("P1") }
+        val latestTrip = trips.firstOrNull()?.let {
+            "${it.corridor} (Eco ${it.ecoDrivingScore}/100, Road ${it.roadQualityIndex}/100, ${String.format(java.util.Locale.US, "%.1f", it.totalPmMg)} mg PM)"
+        }
+        val overlay = _webRoadOverlay.value
+        return AppAssistantContext(
+            currentRoute = currentRoute,
+            isGuestMode = isGuestMode,
+            vehicleClass = profile.vehicleClass,
+            powertrainLabel = profile.powertrain.displayLabel,
+            estimatedMassKg = profile.estimatedMassKg,
+            brakeWearPercent = wear.currentBrakeWearPercent,
+            tireWearPercent = wear.currentTireWearPercent,
+            inspectionAlertActive = wear.inspectionAlertActive,
+            loggedTripsCount = trips.size,
+            totalDissipatedEnergyKj = wear.totalDissipatedEnergyKj,
+            isRecording = telemetry.isRecording,
+            speedKmh = telemetry.speedKmh,
+            capturedEventsCount = telemetry.capturedEvents.size,
+            hasGpsFix = telemetry.hasGpsFix,
+            openHazardsCount = openHazards.size,
+            criticalP1Count = p1Count,
+            topHazardLabel = openHazards.firstOrNull()?.locationLabel,
+            latestTripSummary = latestTrip,
+            weatherGripSummary = overlay.weatherGrip.gripCondition,
+            sharpTurnsCount = overlay.sharpTurns.size
+        )
+    }
+
+    private fun initialAssistantGreeting(vehicleId: String): AssistantMessage {
+        val spec = IndianVehicleCatalog.findById(vehicleId)
+        return AssistantMessage(
+            id = "welcome_assistant",
+            isUser = false,
+            text = "Hi! I'm your EcoTread AI Guide. I can see your ${spec.brand} ${spec.model} setup, brake/tire wear, OpenStreetMap road overlays, and trip hazards. Ask me how any feature works or tap a quick prompt below!",
+            actions = listOf(
+                AssistantActionId.RUN_JAIPUR_DEMO,
+                AssistantActionId.OPEN_LIVE_MAP,
+                AssistantActionId.OPEN_GARAGE
+            ),
+            isCloudAi = true
+        )
     }
 
     override fun onCleared() {
