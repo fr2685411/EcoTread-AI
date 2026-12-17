@@ -82,6 +82,7 @@ import com.example.navigation.MapsKeyStatus
 import com.example.navigation.MapsSetupHelper
 import com.example.ui.AnalysisUiState
 import com.example.ui.CloudFeedState
+import com.example.ui.components.MapLayersSheet
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.SpatialRadarFallbackCanvas
 import com.google.android.gms.maps.CameraUpdateFactory
@@ -192,14 +193,23 @@ fun LiveMapScreen(
     val scope = rememberCoroutineScope()
 
     val hazards = (hazardsState as? CloudFeedState.Success)?.data.orEmpty()
-    val mapsKeyStatus = remember { MapsSetupHelper.assessMapsApiKey(BuildConfig.MAPS_API_KEY) }
+    val effectiveMapsKey = remember(context) {
+        MapsSetupHelper.resolveEffectiveMapsApiKey(context, BuildConfig.MAPS_API_KEY)
+    }
+    val mapsKeyStatus = remember(effectiveMapsKey) {
+        MapsSetupHelper.assessMapsApiKey(effectiveMapsKey)
+    }
     val appSha1 = remember(context) { MapsSetupHelper.getSigningSha1Fingerprint(context) }
     var mapTilesLoaded by remember { mutableStateOf(false) }
     var mapAuthTimedOut by remember { mutableStateOf(false) }
     var authBannerDismissed by remember { mutableStateOf(false) }
+    var forceTryGoogleMap by remember { mutableStateOf(false) }
+    var showLayersSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(mapsKeyStatus, mapTilesLoaded) {
-        if (mapsKeyStatus == MapsKeyStatus.VALID_FORMAT && !mapTilesLoaded) {
+    val renderGoogleMap = mapsKeyStatus == MapsKeyStatus.VALID_FORMAT || forceTryGoogleMap
+
+    LaunchedEffect(renderGoogleMap, mapTilesLoaded) {
+        if (renderGoogleMap && !mapTilesLoaded) {
             delay(6500L)
             if (!mapTilesLoaded) {
                 mapAuthTimedOut = true
@@ -218,6 +228,9 @@ fun LiveMapScreen(
     var hasLocationPermission by remember { mutableStateOf(checkLocationPermission()) }
     var mapType by remember { mutableStateOf(MapType.NORMAL) }
     var trafficEnabled by remember { mutableStateOf(true) }
+    var buildingsEnabled by remember { mutableStateOf(true) }
+    var indoorEnabled by remember { mutableStateOf(true) }
+    var is3dTiltEnabled by remember { mutableStateOf(false) }
     var showRoadConditions by remember { mutableStateOf(true) }
     var showSharpTurns by remember { mutableStateOf(true) }
     var showDemoOverlay by remember { mutableStateOf(false) }
@@ -283,22 +296,33 @@ fun LiveMapScreen(
         }
     }
 
-    suspend fun moveCameraSafely(lat: Double, lng: Double, zoom: Float, durationMs: Int = 550) {
+    suspend fun moveCameraSafely(
+        lat: Double,
+        lng: Double,
+        zoom: Float,
+        durationMs: Int = 550,
+        tiltDegrees: Float = if (is3dTiltEnabled) 45f else 0f
+    ) {
         val dest = LatLng(lat, lng)
-        if (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT) {
-            cameraPositionState.position = CameraPosition.fromLatLngZoom(dest, zoom)
+        val targetPos = CameraPosition.Builder()
+            .target(dest)
+            .zoom(zoom)
+            .tilt(tiltDegrees)
+            .build()
+        if (!renderGoogleMap) {
+            cameraPositionState.position = targetPos
             return
         }
         try {
             MapsInitializer.initialize(context.applicationContext)
             cameraPositionState.animate(
-                CameraUpdateFactory.newLatLngZoom(dest, zoom),
+                CameraUpdateFactory.newCameraPosition(targetPos),
                 durationMs = durationMs
             )
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            cameraPositionState.position = CameraPosition.fromLatLngZoom(dest, zoom)
+            cameraPositionState.position = targetPos
         }
     }
 
@@ -351,7 +375,7 @@ fun LiveMapScreen(
     val demoPreset = remember(vehicleProfile) { JaipurDemoPreset.create(vehicleProfile) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (mapsKeyStatus == MapsKeyStatus.VALID_FORMAT) {
+        if (renderGoogleMap) {
             GoogleMap(
                 modifier = Modifier
                     .fillMaxSize()
@@ -360,12 +384,19 @@ fun LiveMapScreen(
                 properties = MapProperties(
                     isMyLocationEnabled = hasLocationPermission,
                     mapType = mapType,
-                    isTrafficEnabled = trafficEnabled
+                    isTrafficEnabled = trafficEnabled,
+                    isBuildingEnabled = buildingsEnabled,
+                    isIndoorEnabled = indoorEnabled
                 ),
                 uiSettings = MapUiSettings(
                     myLocationButtonEnabled = false,
-                    zoomControlsEnabled = false,
+                    zoomControlsEnabled = true,
                     compassEnabled = true,
+                    indoorLevelPickerEnabled = indoorEnabled,
+                    tiltGesturesEnabled = true,
+                    rotationGesturesEnabled = true,
+                    scrollGesturesEnabled = true,
+                    zoomGesturesEnabled = true,
                     mapToolbarEnabled = false
                 ),
                 onMapLoaded = {
@@ -375,7 +406,7 @@ fun LiveMapScreen(
                 onMapClick = { latLng ->
                     selectedPin = MapPinSelection(
                         title = "Pinned Road Coordinate",
-                        subtitle = "Tap Scan Web, Share Link, or Maps to inspect road conditions",
+                        subtitle = "Tap Scan Web, Share Link, or Turn-by-Turn",
                         lat = latLng.latitude,
                         lng = latLng.longitude,
                         roadConditionBadge = webRoadOverlay.weatherGrip.gripCondition
@@ -647,19 +678,20 @@ fun LiveMapScreen(
         ) {
             val showSetupBanner = (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT || mapAuthTimedOut) && !authBannerDismissed
             if (showSetupBanner) {
-                val headline = when (mapsKeyStatus) {
-                    MapsKeyStatus.INVALID_TOKEN_FORMAT -> {
-                        val prefix = BuildConfig.MAPS_API_KEY.trim().take(4)
-                        "Invalid MAPS_API_KEY Format ('$prefix...')"
+                val headline = when {
+                    mapsKeyStatus == MapsKeyStatus.INVALID_TOKEN_FORMAT -> {
+                        val prefix = effectiveMapsKey.trim().take(4)
+                        "Google Cloud 'AIza...' Key Required (Found '$prefix...')"
                     }
-                    MapsKeyStatus.MISSING_OR_PLACEHOLDER -> "Google Maps SDK Key Needed"
-                    MapsKeyStatus.VALID_FORMAT -> "Google Maps Tile Authorization Delayed"
+                    mapsKeyStatus == MapsKeyStatus.MISSING_OR_PLACEHOLDER -> "Google Maps SDK Key Needed"
+                    mapAuthTimedOut -> "Google Maps Tile Authorization Delayed"
+                    else -> "Google Maps SDK Setup"
                 }
                 val guidance = when (mapsKeyStatus) {
                     MapsKeyStatus.INVALID_TOKEN_FORMAT ->
-                        "Maps SDK requires a Google Cloud key starting with 'AIza...' (project ${MapsSetupHelper.GOOGLE_CLOUD_PROJECT_ID}), not an 'AQ.' token. Live OSM traffic, road surface & sharp-turn overlays remain active below."
+                        "Google Maps Android SDK requires an 'AIza...' key from Google Cloud project ${MapsSetupHelper.GOOGLE_CLOUD_PROJECT_ID}, not an 'AQ.' token. Add it under MAPS_API_KEY in AI Studio Secrets for Satellite, Street & Traffic tiles inside EcoTread."
                     MapsKeyStatus.MISSING_OR_PLACEHOLDER ->
-                        "Add a Google Cloud 'AIza...' key with Maps SDK for Android enabled under MAPS_API_KEY in AI Studio Secrets."
+                        "Add a Google Cloud 'AIza...' key with Maps SDK for Android enabled under MAPS_API_KEY in AI Studio Secrets for live Satellite & Street tiles."
                     MapsKeyStatus.VALID_FORMAT ->
                         "Enable 'Maps SDK for Android' in Google Cloud Console and authorize this app's SHA-1 if key restrictions are enabled."
                 }
@@ -696,14 +728,12 @@ fun LiveMapScreen(
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
-                            if (mapsKeyStatus == MapsKeyStatus.VALID_FORMAT) {
-                                IconButton(onClick = { authBannerDismissed = true }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Dismiss Maps authorization notice",
-                                        tint = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                }
+                            IconButton(onClick = { authBannerDismissed = true }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Dismiss Maps authorization notice",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
                             }
                         }
                         Text(
@@ -759,6 +789,19 @@ fun LiveMapScreen(
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Get AIza Key")
+                            }
+                            if (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT) {
+                                TextButton(
+                                    onClick = {
+                                        forceTryGoogleMap = !forceTryGoogleMap
+                                        mapAuthTimedOut = false
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("toggle_force_google_map")
+                                ) {
+                                    Text(if (forceTryGoogleMap) "Use Radar Fallback" else "Mount GoogleMap")
+                                }
                             }
                         }
                     }
@@ -885,23 +928,18 @@ fun LiveMapScreen(
                 )
 
                 FilterChip(
-                    selected = mapType != MapType.NORMAL,
-                    onClick = {
-                        mapType = when (mapType) {
-                            MapType.NORMAL -> MapType.HYBRID
-                            MapType.HYBRID -> MapType.TERRAIN
-                            else -> MapType.NORMAL
-                        }
-                    },
+                    selected = mapType != MapType.NORMAL || showLayersSheet,
+                    onClick = { showLayersSheet = true },
                     leadingIcon = {
                         Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
                     label = {
                         Text(
                             when (mapType) {
-                                MapType.HYBRID -> "Satellite"
+                                MapType.SATELLITE -> "Satellite"
+                                MapType.HYBRID -> "Hybrid"
                                 MapType.TERRAIN -> "Terrain"
-                                else -> "Street"
+                                else -> "Layers"
                             }
                         )
                     },
@@ -909,7 +947,9 @@ fun LiveMapScreen(
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
                     ),
-                    modifier = Modifier.height(48.dp)
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("open_map_layers_chip")
                 )
             }
 
@@ -1007,6 +1047,15 @@ fun LiveMapScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.End
         ) {
+            FloatingActionButton(
+                onClick = { showLayersSheet = true },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("map_layers_fab")
+            ) {
+                Icon(Icons.Filled.Layers, contentDescription = "Open map types and layers")
+            }
+
             FloatingActionButton(
                 onClick = {
                     if (!hasLocationPermission) {
@@ -1160,7 +1209,7 @@ fun LiveMapScreen(
                         ) {
                             Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Maps")
+                            Text("Navigate")
                         }
 
                         OutlinedButton(
@@ -1235,5 +1284,43 @@ fun LiveMapScreen(
                 }
             }
         }
+    }
+
+    if (showLayersSheet) {
+        MapLayersSheet(
+            mapType = mapType,
+            trafficEnabled = trafficEnabled,
+            buildingsEnabled = buildingsEnabled,
+            indoorEnabled = indoorEnabled,
+            is3dTiltEnabled = is3dTiltEnabled,
+            showRoadConditions = showRoadConditions,
+            showSharpTurns = showSharpTurns,
+            showDemoOverlay = showDemoOverlay,
+            onSelectMapType = { selectedType ->
+                mapType = selectedType
+                if (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT) {
+                    onStatusFeedback("${selectedType.name} selected — add an 'AIza...' MAPS_API_KEY in Secrets to render Google tiles.")
+                }
+            },
+            onToggleTraffic = { trafficEnabled = it },
+            onToggleBuildings = { buildingsEnabled = it },
+            onToggleIndoor = { indoorEnabled = it },
+            onToggle3dTilt = { enabled ->
+                is3dTiltEnabled = enabled
+                scope.launch {
+                    val cur = cameraPositionState.position
+                    moveCameraSafely(
+                        lat = cur.target.latitude,
+                        lng = cur.target.longitude,
+                        zoom = if (cur.zoom > 0f) cur.zoom else 15f,
+                        tiltDegrees = if (enabled) 45f else 0f
+                    )
+                }
+            },
+            onToggleRoadConditions = { showRoadConditions = it },
+            onToggleSharpTurns = { showSharpTurns = it },
+            onToggleDemoOverlay = { showDemoOverlay = it },
+            onDismiss = { showLayersSheet = false }
+        )
     }
 }

@@ -23,6 +23,35 @@ object MapsSetupHelper {
     const val MAPS_CREDENTIALS_URL =
         "https://console.cloud.google.com/apis/credentials?project=$GOOGLE_CLOUD_PROJECT_ID"
 
+    fun getManifestMapsApiKey(context: Context): String {
+        return runCatching {
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getApplicationInfo(
+                    context.packageName,
+                    PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getApplicationInfo(
+                    context.packageName,
+                    PackageManager.GET_META_DATA
+                )
+            }
+            appInfo.metaData?.getString("com.google.android.geo.API_KEY")?.trim().orEmpty()
+        }.getOrDefault("")
+    }
+
+    fun resolveEffectiveMapsApiKey(context: Context, buildConfigKey: String?): String {
+        val manifestKey = getManifestMapsApiKey(context)
+        val buildKey = buildConfigKey?.trim().orEmpty()
+        return when {
+            assessMapsApiKey(manifestKey) == MapsKeyStatus.VALID_FORMAT -> manifestKey
+            assessMapsApiKey(buildKey) == MapsKeyStatus.VALID_FORMAT -> buildKey
+            manifestKey.isNotBlank() && manifestKey != "YOUR_GOOGLE_MAPS_API_KEY" -> manifestKey
+            else -> buildKey
+        }
+    }
+
     fun assessMapsApiKey(rawKey: String?): MapsKeyStatus {
         val trimmed = rawKey?.trim().orEmpty()
         if (trimmed.isBlank() || trimmed == "YOUR_GOOGLE_MAPS_API_KEY") {
