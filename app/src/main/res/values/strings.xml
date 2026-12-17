@@ -5,7 +5,7 @@
     <string name="tab_drive">Drive HUD</string>
     <string name="tab_map">Live Map</string>
     <string name="tab_history">Trips</string>
-    <string name="tab_matrix">Risk Matrix</string>
+    <string name="tab_matrix">Matrix</string>
     <string name="start_live_trip">Start Live Trip</string>
     <string name="stop_analyze_trip">Stop &amp; Analyze</string>
     <string name="run_jaipur_demo">Run Jaipur AI Demo</string>

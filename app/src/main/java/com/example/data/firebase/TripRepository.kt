@@ -39,19 +39,28 @@ import kotlinx.coroutines.tasks.await
 private const val MAX_BATCH_DELETE_OPS = 450
 
 class TripRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        if (com.google.firebase.FirebaseApp.getApps(context).isNotEmpty()) {
+            FirebaseFirestore.getInstance(
+                context.applicationContext.getString(R.string.firestore_database_id)
+            )
+        } else {
+            null
+        }
     )
+
+    private fun requireDb(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Firestore is unavailable locally (add app/google-services.json).")
 
     private fun requireAuthorizedUserId(expectedUserId: String): String {
         val cleanExpected = expectedUserId.trim()
         require(cleanExpected.isNotBlank()) { "Authenticated user ID must not be blank." }
-        val uid = auth.currentUser?.uid
+        val activeAuth = auth
+            ?: throw IllegalStateException("Firebase Auth is unavailable locally (add app/google-services.json).")
+        val uid = activeAuth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in before accessing Firestore.")
         check(uid == cleanExpected) { "Signed-in user changed; refusing cross-user operation." }
         return uid
@@ -71,9 +80,11 @@ class TripRepository(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeUserProfile(userId: String): Flow<UserProfileRecord?> {
+        val activeAuth = auth ?: return emptyFlow()
+        val activeDb = db ?: return emptyFlow()
         if (userId.isBlank()) return emptyFlow()
         val path = "users/$userId"
-        return auth.authStateFlow()
+        return activeAuth.authStateFlow()
             .map { it?.uid == userId }
             .distinctUntilChanged()
             .flatMapLatest { isActiveOwner ->
@@ -83,7 +94,7 @@ class TripRepository(
                     flow {
                         val uid = requireAuthorizedUserId(userId)
                         emitAll(
-                            db.collection("users").document(uid)
+                            activeDb.collection("users").document(uid)
                                 .snapshots()
                                 .map { snapshot ->
                                     if (!snapshot.exists()) null
@@ -99,7 +110,7 @@ class TripRepository(
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
                         val exceptionToLog = firestoreError ?: (error as? Exception)
-                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                        if (exceptionToLog != null && activeAuth.currentUser?.uid == userId) {
                             handleFirestoreError(exceptionToLog, OperationType.GET, path)
                         }
                         throw error
@@ -121,7 +132,7 @@ class TripRepository(
         val docPath = "users/$userId"
         return try {
             val uid = requireAuthorizedUserId(userId)
-            val docRef = db.collection("users").document(uid)
+            val docRef = requireDb().collection("users").document(uid)
             val existingSnap = docRef.get().await()
 
             val commonFields = buildMap<String, Any> {
@@ -163,9 +174,11 @@ class TripRepository(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeTrips(userId: String): Flow<List<TripRecord>> {
+        val activeAuth = auth ?: return emptyFlow()
+        val activeDb = db ?: return emptyFlow()
         if (userId.isBlank()) return emptyFlow()
         val path = "users/$userId/trips"
-        return auth.authStateFlow()
+        return activeAuth.authStateFlow()
             .map { it?.uid == userId }
             .distinctUntilChanged()
             .flatMapLatest { isActiveOwner ->
@@ -175,7 +188,7 @@ class TripRepository(
                     flow {
                         val uid = requireAuthorizedUserId(userId)
                         emitAll(
-                            db.collection("users").document(uid).collection("trips")
+                            activeDb.collection("users").document(uid).collection("trips")
                                 .orderBy("createdAt", Query.Direction.DESCENDING)
                                 .snapshots()
                                 .map { snapshot ->
@@ -191,7 +204,7 @@ class TripRepository(
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
                         val exceptionToLog = firestoreError ?: (error as? Exception)
-                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                        if (exceptionToLog != null && activeAuth.currentUser?.uid == userId) {
                             handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                         }
                         throw error
@@ -202,9 +215,11 @@ class TripRepository(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeHazards(userId: String): Flow<List<MunicipalHazardRecord>> {
+        val activeAuth = auth ?: return emptyFlow()
+        val activeDb = db ?: return emptyFlow()
         if (userId.isBlank()) return emptyFlow()
         val path = "users/$userId/hazards"
-        return auth.authStateFlow()
+        return activeAuth.authStateFlow()
             .map { it?.uid == userId }
             .distinctUntilChanged()
             .flatMapLatest { isActiveOwner ->
@@ -214,7 +229,7 @@ class TripRepository(
                     flow {
                         val uid = requireAuthorizedUserId(userId)
                         emitAll(
-                            db.collection("users").document(uid).collection("hazards")
+                            activeDb.collection("users").document(uid).collection("hazards")
                                 .orderBy("createdAt", Query.Direction.DESCENDING)
                                 .snapshots()
                                 .map { snapshot ->
@@ -230,7 +245,7 @@ class TripRepository(
                             .firstOrNull()
                         if (firestoreError == null && error is CancellationException) throw error
                         val exceptionToLog = firestoreError ?: (error as? Exception)
-                        if (exceptionToLog != null && auth.currentUser?.uid == userId) {
+                        if (exceptionToLog != null && activeAuth.currentUser?.uid == userId) {
                             handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                         }
                         throw error
@@ -247,7 +262,8 @@ class TripRepository(
         var docPath = "users/$userId/trips"
         return try {
             val uid = requireAuthorizedUserId(userId)
-            val tripRef = db.collection("users").document(uid).collection("trips").document()
+            val activeDb = requireDb()
+            val tripRef = activeDb.collection("users").document(uid).collection("trips").document()
             docPath = tripRef.path
 
             val sanitizedCity = payload.city.trim().ifBlank { "Unknown City" }.take(80)
@@ -303,11 +319,11 @@ class TripRepository(
                 put("updatedAt", FieldValue.serverTimestamp())
             }
 
-            val batch = db.batch()
+            val batch = activeDb.batch()
             batch.set(tripRef, tripData)
 
             tickets.forEach { ticket ->
-                val hazardRef = db.collection("users").document(uid).collection("hazards").document()
+                val hazardRef = activeDb.collection("users").document(uid).collection("hazards").document()
                 val lat = if (ticket.lat.isFinite()) ticket.lat.coerceIn(-90.0, 90.0) else 0.0
                 val lng = if (ticket.lng.isFinite()) ticket.lng.coerceIn(-180.0, 180.0) else 0.0
                 val hazardData = mapOf(
@@ -349,7 +365,7 @@ class TripRepository(
         return try {
             val uid = requireAuthorizedUserId(userId)
             require(hazardId.isNotBlank()) { "Hazard ID must not be blank." }
-            val docRef = db.collection("users").document(uid).collection("hazards").document(hazardId)
+            val docRef = requireDb().collection("users").document(uid).collection("hazards").document(hazardId)
             docPath = docRef.path
             docRef.update(
                 mapOf(
@@ -371,7 +387,7 @@ class TripRepository(
         return try {
             val uid = requireAuthorizedUserId(userId)
             require(tripId.isNotBlank()) { "Trip ID must not be blank." }
-            val userDoc = db.collection("users").document(uid)
+            val userDoc = requireDb().collection("users").document(uid)
             val tripRef = userDoc.collection("trips").document(tripId)
             docPath = tripRef.path
 
@@ -384,7 +400,7 @@ class TripRepository(
 
             val allRefsToDelete = listOf(tripRef) + linkedHazards
             allRefsToDelete.chunked(MAX_BATCH_DELETE_OPS).forEach { chunk ->
-                val batch = db.batch()
+                val batch = requireDb().batch()
                 chunk.forEach { ref -> batch.delete(ref) }
                 batch.commit().await()
             }
@@ -405,7 +421,8 @@ class TripRepository(
         var docPath = "users/$userId/trips"
         return try {
             val uid = requireAuthorizedUserId(userId)
-            val tripRef = db.collection("users").document(uid).collection("trips").document()
+            val activeDb = requireDb()
+            val tripRef = activeDb.collection("users").document(uid).collection("trips").document()
             docPath = tripRef.path
 
             val sanitizedCorridor = guestTrip.corridor.trim().ifBlank { "Urban Corridor" }.take(140)
@@ -451,11 +468,11 @@ class TripRepository(
                 put("updatedAt", FieldValue.serverTimestamp())
             }
 
-            val batch = db.batch()
+            val batch = activeDb.batch()
             batch.set(tripRef, tripData)
 
             sanitizedHazards.forEachIndexed { idx, h ->
-                val hazardRef = db.collection("users").document(uid).collection("hazards").document()
+                val hazardRef = activeDb.collection("users").document(uid).collection("hazards").document()
                 val lat = if (h.lat.isFinite()) h.lat.coerceIn(-90.0, 90.0) else 0.0
                 val lng = if (h.lng.isFinite()) h.lng.coerceIn(-180.0, 180.0) else 0.0
                 val safePriority = normalizeRiskPriority(h.riskPriority)

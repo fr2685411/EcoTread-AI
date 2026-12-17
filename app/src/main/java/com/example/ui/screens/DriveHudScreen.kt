@@ -11,7 +11,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,12 +68,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.CumulativeWearSummary
 import com.example.data.model.DriverHazardAdvisory
@@ -78,11 +85,14 @@ import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.PowertrainType
 import com.example.data.model.VehicleProfile
 import com.example.data.sensor.LiveTelemetryState
+import com.example.security.getDebugAppCheckSecret
 import com.example.ui.AnalysisUiState
 import com.example.ui.ServerSyncState
 import com.example.ui.components.AxisTelemetryBar
 import com.example.ui.components.LiveWaveformChart
+import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DriveHudScreen(
     liveTelemetry: LiveTelemetryState,
@@ -149,72 +159,65 @@ fun DriveHudScreen(
                         onOpenVehicleConfig()
                     }
                 ) {
-                    Column(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(14.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = MaterialTheme.shapes.small
+                        val isCompactWidth = maxWidth < 400.dp
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (isCompactWidth) {
+                                VehicleHeaderIdentity(
+                                    vehicleProfile = vehicleProfile,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                FilledTonalButton(
+                                    onClick = onOpenVehicleConfig,
+                                    enabled = !liveTelemetry.isRecording && !isAnalyzing,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("configure_vehicle_button")
                                 ) {
-                                    Icon(
-                                        imageVector = if (vehicleProfile.powertrain == PowertrainType.EV) {
-                                            Icons.Filled.Bolt
-                                        } else {
-                                            Icons.Filled.DirectionsCar
-                                        },
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                    Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Change Vehicle / Garage", maxLines = 1, softWrap = false)
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    VehicleHeaderIdentity(
+                                        vehicleProfile = vehicleProfile,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(
+                                        onClick = onOpenVehicleConfig,
+                                        enabled = !liveTelemetry.isRecording && !isAnalyzing,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier
-                                            .padding(8.dp)
-                                            .size(22.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = vehicleProfile.vehicleClass,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${vehicleProfile.engineSpec} · ${vehicleProfile.powertrain.displayLabel}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                            .height(48.dp)
+                                            .testTag("configure_vehicle_button")
+                                    ) {
+                                        Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Garage", maxLines = 1, softWrap = false)
+                                    }
                                 }
                             }
-                            FilledTonalButton(
-                                onClick = onOpenVehicleConfig,
-                                enabled = !liveTelemetry.isRecording && !isAnalyzing,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("configure_vehicle_button")
-                            ) {
-                                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Garage")
-                            }
-                        }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HudSpecBadge("${vehicleProfile.estimatedMassKg} kg mass", Modifier.weight(1f))
-                            HudSpecBadge(vehicleProfile.powerLabel.substringBefore("@").trim(), Modifier.weight(1f))
-                            HudSpecBadge("${vehicleProfile.torqueNm} Nm", Modifier.weight(1f))
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HudSpecBadge("${vehicleProfile.estimatedMassKg} kg mass")
+                                HudSpecBadge(vehicleProfile.powerLabel.substringBefore("@").trim())
+                                HudSpecBadge("${vehicleProfile.torqueNm} Nm")
+                            }
                         }
                     }
                 }
@@ -236,33 +239,34 @@ fun DriveHudScreen(
                             if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
                         )
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.WarningAmber,
-                                contentDescription = "Approaching hazard warning",
-                                tint = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.WarningAmber,
+                                    contentDescription = "Approaching hazard warning",
+                                    tint = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                                )
                                 Text(
                                     text = advisory.title,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = if (advisory.isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = advisory.subtitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (advisory.isCritical) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
+                            Text(
+                                text = advisory.subtitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Surface(
                                 color = if (advisory.isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                                 shape = MaterialTheme.shapes.extraSmall
@@ -300,10 +304,11 @@ fun DriveHudScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
+                        val tripUnit = if (cumulativeWear.loggedTripsCount == 1) "trip" else "trips"
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -322,9 +327,16 @@ fun DriveHudScreen(
                                 )
                             }
                             Text(
-                                text = "${cumulativeWear.loggedTripsCount} trips · ${String.format("%.0f kJ", cumulativeWear.totalDissipatedEnergyKj)}",
+                                text = String.format(
+                                    Locale.US,
+                                    "%d %s · %.0f kJ",
+                                    cumulativeWear.loggedTripsCount,
+                                    tripUnit,
+                                    cumulativeWear.totalDissipatedEnergyKj
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                softWrap = false
                             )
                         }
 
@@ -413,11 +425,29 @@ fun DriveHudScreen(
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
+                            val isAppCheckError = analysisState.message.contains("app check", ignoreCase = true)
+                            val clipboard = LocalClipboardManager.current
+                            val debugToken = remember(isAppCheckError) {
+                                if (isAppCheckError) getDebugAppCheckSecret(context) else null
+                            }
+                            var copiedDebugToken by remember(debugToken) { mutableStateOf(false) }
+
                             Text(
                                 text = analysisState.message,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
+                            if (isAppCheckError) {
+                                Text(
+                                    text = if (BuildConfig.DEBUG) {
+                                        "Debug builds require a registered App Check debug token. Launch via AI Studio or add this device's debug token in Firebase Console → App Check → Apps → Manage debug tokens."
+                                    } else {
+                                        "Verify Google Play Services, network connectivity, and reCAPTCHA / App Check registration for this signing key in Firebase Console."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                )
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
                                     onClick = onRetryAnalysis,
@@ -432,6 +462,20 @@ fun DriveHudScreen(
                                     modifier = Modifier.height(48.dp)
                                 ) {
                                     Text("Dismiss")
+                                }
+                            }
+                            if (debugToken != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(debugToken))
+                                        copiedDebugToken = true
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("copy_appcheck_debug_token_button")
+                                ) {
+                                    Text(if (copiedDebugToken) "Debug Token Copied" else "Copy App Check Debug Token")
                                 }
                             }
                         }
@@ -562,21 +606,21 @@ fun DriveHudScreen(
                             highlightThresholdMs2 = 3.5
                         )
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = "Source: ${liveTelemetry.sensorSourceLabel}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = if (liveTelemetry.filteredParkedShakesCount > 0) {
                                     "Filtered ${liveTelemetry.filteredParkedShakesCount} parked shakes"
                                 } else {
-                                    String.format("Peak Z: %.1f · Brake Y: %.1f", liveTelemetry.peakShockZMs2, liveTelemetry.peakBrakingYMs2)
+                                    String.format(Locale.US, "Peak Z: %.1f · Brake Y: %.1f", liveTelemetry.peakShockZMs2, liveTelemetry.peakBrakingYMs2)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
@@ -746,6 +790,7 @@ fun DriveHudScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CumulativeWearRow(
     label: String,
@@ -754,15 +799,21 @@ private fun CumulativeWearRow(
     isAlert: Boolean
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-                text = String.format("%.1f%% (+%.2f%% logged)", percent, addedPercent),
+                text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (isAlert) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = String.format(Locale.US, "%.1f%% (+%.2f%% logged)", percent, addedPercent),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isAlert) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+                softWrap = false
             )
         }
         LinearProgressIndicator(
@@ -802,173 +853,251 @@ private fun ServerSyncStatusCard(
             .fillMaxWidth()
             .testTag("server_sync_status_card")
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            val isCompactWidth = maxWidth < 430.dp
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    when (state) {
-                        is ServerSyncState.Syncing -> {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        is ServerSyncState.CloudSynced -> {
-                            Icon(
-                                imageVector = Icons.Filled.CloudDone,
-                                contentDescription = "Cloud database connected",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        is ServerSyncState.LocalGuestOnly -> {
-                            Icon(
-                                imageVector = Icons.Filled.CloudOff,
-                                contentDescription = "Guest local-only mode",
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        is ServerSyncState.CloudError -> {
-                            Icon(
-                                imageVector = Icons.Outlined.WarningAmber,
-                                contentDescription = "Cloud database sync error",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = when (state) {
-                                is ServerSyncState.Syncing -> "Syncing with Firebase Server..."
-                                is ServerSyncState.CloudSynced ->
-                                    if (state.profileSynced) {
-                                        "Cloud Connected · Profile & ${state.tripsCount} trip(s) saved"
-                                    } else {
-                                        "Cloud Connected · ${state.tripsCount} trip(s) loaded"
-                                    }
-                                is ServerSyncState.LocalGuestOnly -> "Guest Mode (Local-Only)"
-                                is ServerSyncState.CloudError -> "Server Sync Attention Required"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (state is ServerSyncState.CloudError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        when (state) {
+                            is ServerSyncState.Syncing -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
-                        )
-                        val subtitle = when (state) {
-                            is ServerSyncState.Syncing -> "Updating user profile, garage specs & trip history"
-                            is ServerSyncState.CloudSynced ->
-                                if (state.pendingRetryCount > 0) {
-                                    "${state.pendingRetryCount} trip(s) queued for retry"
-                                } else {
-                                    "Profile, garage & telemetry automatically synced"
-                                }
-                            is ServerSyncState.LocalGuestOnly ->
-                                if (state.localTripsCount > 0) {
-                                    "Not saved to server · ${state.localTripsCount} local trip(s) ready to migrate"
-                                } else {
-                                    "Not saved to server · Sign in with Google to save trips & garage"
-                                }
-                            is ServerSyncState.CloudError -> state.message
-                        }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (state is ServerSyncState.CloudError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                }
-
-                when (state) {
-                    is ServerSyncState.LocalGuestOnly -> {
-                        FilledTonalButton(
-                            onClick = onOpenAccountSync,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("guest_sign_in_sync_button")
-                        ) {
-                            Text("Sign In & Sync")
-                        }
-                    }
-                    is ServerSyncState.CloudSynced -> {
-                        if (state.pendingRetryCount > 0) {
-                            FilledTonalButton(
-                                onClick = onRetryCloudSync,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("retry_cloud_sync_button")
-                            ) {
-                                Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Retry (${state.pendingRetryCount})")
-                            }
-                        } else {
-                            IconButton(
-                                onClick = onRetryCloudSync,
-                                modifier = Modifier.testTag("retry_cloud_sync_button")
-                            ) {
+                            is ServerSyncState.CloudSynced -> {
                                 Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Sync now with Firebase server",
-                                    tint = MaterialTheme.colorScheme.primary
+                                    imageVector = Icons.Filled.CloudDone,
+                                    contentDescription = "Cloud database connected",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            is ServerSyncState.LocalGuestOnly -> {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudOff,
+                                    contentDescription = "Guest local-only mode",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            is ServerSyncState.CloudError -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.WarningAmber,
+                                    contentDescription = "Cloud database sync error",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
-                    }
-                    is ServerSyncState.CloudError -> Unit
-                    is ServerSyncState.Syncing -> Unit
-                }
-            }
 
-            if (state is ServerSyncState.CloudError) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onRetryCloudSync,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("retry_cloud_sync_button")
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            if (state.pendingRetryCount > 0) "Retry Sync (${state.pendingRetryCount})"
-                            else "Retry Sync"
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = when (state) {
+                                    is ServerSyncState.Syncing -> "Syncing with Firebase Server..."
+                                    is ServerSyncState.CloudSynced ->
+                                        if (state.profileSynced) {
+                                            "Cloud Connected · Profile & ${state.tripsCount} trip(s) saved"
+                                        } else {
+                                            "Cloud Connected · ${state.tripsCount} trip(s) loaded"
+                                        }
+                                    is ServerSyncState.LocalGuestOnly -> "Guest Mode (Local-Only)"
+                                    is ServerSyncState.CloudError -> "Server Sync Attention Required"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (state is ServerSyncState.CloudError) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                            val subtitle = when (state) {
+                                is ServerSyncState.Syncing -> "Updating user profile, garage specs & trip history"
+                                is ServerSyncState.CloudSynced ->
+                                    if (state.pendingRetryCount > 0) {
+                                        "${state.pendingRetryCount} trip(s) queued for retry"
+                                    } else {
+                                        "Profile, garage & telemetry automatically synced"
+                                    }
+                                is ServerSyncState.LocalGuestOnly ->
+                                    if (state.localTripsCount > 0) {
+                                        "Not saved to server · ${state.localTripsCount} local trip(s) ready to migrate"
+                                    } else {
+                                        "Not saved to server · Sign in with Google to save trips & garage"
+                                    }
+                                is ServerSyncState.CloudError -> state.message
+                            }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (state is ServerSyncState.CloudError) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+
+                    if (!isCompactWidth) {
+                        ServerSyncInlineAction(
+                            state = state,
+                            onRetryCloudSync = onRetryCloudSync,
+                            onOpenAccountSync = onOpenAccountSync
+                        )
+                    } else if (state is ServerSyncState.CloudSynced && state.pendingRetryCount == 0) {
+                        ServerSyncInlineAction(
+                            state = state,
+                            onRetryCloudSync = onRetryCloudSync,
+                            onOpenAccountSync = onOpenAccountSync
                         )
                     }
-                    TextButton(
-                        onClick = onOpenAccountSync,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("sync_account_button")
+                }
+
+                if (isCompactWidth && (state is ServerSyncState.LocalGuestOnly || (state is ServerSyncState.CloudSynced && state.pendingRetryCount > 0))) {
+                    ServerSyncInlineAction(
+                        state = state,
+                        onRetryCloudSync = onRetryCloudSync,
+                        onOpenAccountSync = onOpenAccountSync,
+                        fillWidth = true
+                    )
+                }
+
+                if (state is ServerSyncState.CloudError) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Account")
+                        Button(
+                            onClick = onRetryCloudSync,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("retry_cloud_sync_button")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (state.pendingRetryCount > 0) "Retry Sync (${state.pendingRetryCount})"
+                                else "Retry Sync"
+                            )
+                        }
+                        TextButton(
+                            onClick = onOpenAccountSync,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("sync_account_button")
+                        ) {
+                            Text("Account")
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ServerSyncInlineAction(
+    state: ServerSyncState,
+    onRetryCloudSync: () -> Unit,
+    onOpenAccountSync: () -> Unit,
+    fillWidth: Boolean = false
+) {
+    val widthModifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier
+    when (state) {
+        is ServerSyncState.LocalGuestOnly -> {
+            FilledTonalButton(
+                onClick = onOpenAccountSync,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = widthModifier
+                    .height(48.dp)
+                    .testTag("guest_sign_in_sync_button")
+            ) {
+                Text("Sign In & Sync", maxLines = 1, softWrap = false)
+            }
+        }
+        is ServerSyncState.CloudSynced -> {
+            if (state.pendingRetryCount > 0) {
+                FilledTonalButton(
+                    onClick = onRetryCloudSync,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = widthModifier
+                        .height(48.dp)
+                        .testTag("retry_cloud_sync_button")
+                ) {
+                    Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Retry (${state.pendingRetryCount})", maxLines = 1, softWrap = false)
+                }
+            } else {
+                IconButton(
+                    onClick = onRetryCloudSync,
+                    modifier = Modifier.testTag("retry_cloud_sync_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Sync now with Firebase server",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        is ServerSyncState.CloudError -> Unit
+        is ServerSyncState.Syncing -> Unit
+    }
+}
+
+@Composable
+private fun VehicleHeaderIdentity(
+    vehicleProfile: VehicleProfile,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.small
+        ) {
+            Icon(
+                imageVector = if (vehicleProfile.powertrain == PowertrainType.EV) {
+                    Icons.Filled.Bolt
+                } else {
+                    Icons.Filled.DirectionsCar
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(8.dp)
+                    .size(22.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = vehicleProfile.vehicleClass,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "${vehicleProfile.engineSpec} · ${vehicleProfile.powertrain.displayLabel}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -985,7 +1114,7 @@ private fun HudSpecBadge(label: String, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-            maxLines = 1
+            maxLines = 2
         )
     }
 }

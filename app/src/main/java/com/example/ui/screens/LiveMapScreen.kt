@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -442,7 +443,7 @@ fun LiveMapScreen(
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -660,14 +661,14 @@ fun LiveMapScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = activeSelection.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -816,6 +817,7 @@ fun LiveMapScreen(
                                 }
                             },
                             enabled = !isAnalyzing,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (liveTelemetry.isRecording) {
                                     MaterialTheme.colorScheme.error
@@ -824,7 +826,7 @@ fun LiveMapScreen(
                                 }
                             ),
                             modifier = Modifier
-                                .weight(1.35f)
+                                .weight(1.25f)
                                 .height(48.dp)
                                 .testTag("map_live_trip_button")
                         ) {
@@ -837,6 +839,7 @@ fun LiveMapScreen(
                             Text(
                                 text = if (liveTelemetry.isRecording) "Stop & Analyze" else "Record Route",
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -850,6 +853,7 @@ fun LiveMapScreen(
                                     label = activeSelection.title
                                 )
                             },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -857,7 +861,7 @@ fun LiveMapScreen(
                         ) {
                             Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Navigate", maxLines = 1)
+                            Text("Navigate", maxLines = 1, softWrap = false)
                         }
                     }
                 }

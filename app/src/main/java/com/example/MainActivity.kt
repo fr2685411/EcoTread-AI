@@ -68,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -102,6 +103,7 @@ import com.example.ui.screens.RiskMatrixScreen
 import com.example.ui.screens.TripHistoryScreen
 import com.example.ui.theme.EcoTreadTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -170,6 +172,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            configureAppCheck(this, intent)
+        }
         AppLinks.parseIntent(intent)?.let { target ->
             incomingDeepLinkFlow.value = target
         }
@@ -180,16 +185,24 @@ class MainActivity : ComponentActivity() {
 fun EcoTreadRoot(
     pendingDeepLink: AppDeepLinkTarget? = null,
     onDeepLinkHandled: () -> Unit = {},
-    auth: FirebaseAuth = Firebase.auth
+    auth: FirebaseAuth? = null
 ) {
     val context = LocalContext.current
+    val resolvedAuth = remember(auth, context) {
+        auth ?: if (FirebaseApp.getApps(context).isNotEmpty()) {
+            runCatching { Firebase.auth }.getOrNull()
+        } else {
+            null
+        }
+    }
     val scope = rememberCoroutineScope()
     val prefsStore = remember(context) { AppPreferencesStore(context) }
     val prefsState by prefsStore.preferencesFlow.collectAsStateWithLifecycle(
         initialValue = AppPreferencesState()
     )
 
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val currentUser by (resolvedAuth?.authStateFlow() ?: kotlinx.coroutines.flow.flowOf(null))
+        .collectAsStateWithLifecycle(initialValue = resolvedAuth?.currentUser)
     val user = currentUser
 
     LaunchedEffect(user?.uid, user?.displayName, user?.email, user?.phoneNumber) {
@@ -291,10 +304,15 @@ fun MainHudScaffold(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val hasFirebase = FirebaseApp.getApps(app).isNotEmpty()
+                val repository = if (hasFirebase) {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    TripRepository(FirebaseFirestore.getInstance(databaseId))
+                } else {
+                    TripRepository(db = null, auth = null)
+                }
                 EcoTreadViewModel(
-                    repository = TripRepository(db),
+                    repository = repository,
                     aiEngine = En237AiEngine(),
                     telemetryCollector = LiveTelemetryCollector(app),
                     prefsStore = prefsStore,
@@ -515,7 +533,14 @@ fun MainHudScaffold(
                                         contentDescription = stringResource(dest.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(dest.labelRes),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag(dest.testTag)
                             )
                         }
@@ -543,7 +568,14 @@ fun MainHudScaffold(
                                         contentDescription = stringResource(dest.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(dest.labelRes),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag(dest.testTag)
                             )
                         }
