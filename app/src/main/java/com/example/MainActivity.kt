@@ -21,10 +21,13 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Speed
@@ -63,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -202,10 +206,15 @@ fun EcoTreadRoot(
         if (user == null && !prefsState.isGuestMode) {
             AuthScreen(
                 themeMode = prefsState.themeMode,
+                accentTheme = prefsState.accentTheme,
                 savedAccounts = prefsState.savedAccounts,
                 onToggleThemeMode = {
-                    val next = if (prefsState.themeMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
+                    val modes = ThemeMode.entries
+                    val next = modes[(modes.indexOf(prefsState.themeMode) + 1) % modes.size]
                     scope.launch { prefsStore.setThemeMode(next) }
+                },
+                onSelectAccentTheme = { accent ->
+                    scope.launch { prefsStore.setAccentTheme(accent) }
                 },
                 onContinueAsGuest = {
                     scope.launch { prefsStore.setGuestMode(true) }
@@ -389,21 +398,42 @@ fun MainHudScaffold(
                     title = {
                         Text(
                             text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     actions = {
                         IconButton(
                             onClick = {
-                                val next = if (prefsState.themeMode == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
+                                val modes = ThemeMode.entries
+                                val next = modes[(modes.indexOf(prefsState.themeMode) + 1) % modes.size]
                                 onSelectThemeMode(next)
+                                localSnackbar = "Display mode: ${next.label}"
                             },
                             modifier = Modifier.testTag("quick_theme_toggle")
                         ) {
+                            val modeIcon = when (prefsState.themeMode) {
+                                ThemeMode.DARK -> Icons.Filled.DarkMode
+                                ThemeMode.AMOLED -> Icons.Filled.Contrast
+                                ThemeMode.LIGHT -> Icons.Filled.LightMode
+                                ThemeMode.SYSTEM -> Icons.Filled.AutoAwesome
+                            }
                             Icon(
-                                imageVector = if (prefsState.themeMode == ThemeMode.LIGHT) Icons.Filled.DarkMode else Icons.Filled.LightMode,
-                                contentDescription = "Toggle dark or light theme",
+                                imageVector = modeIcon,
+                                contentDescription = "Cycle display mode (${prefsState.themeMode.label})",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { showAccountCenter = true },
+                            modifier = Modifier.testTag("quick_theme_studio_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Palette,
+                                contentDescription = "Open Theme Studio & Account Center (${prefsState.accentTheme.label})",
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
 
@@ -416,7 +446,7 @@ fun MainHudScaffold(
                                 else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                             ),
                             modifier = Modifier
-                                .padding(end = 10.dp)
+                                .padding(end = 8.dp)
                                 .heightIn(min = 48.dp)
                                 .clickable { showAccountCenter = true }
                                 .testTag("account_center_button")
@@ -424,11 +454,11 @@ fun MainHudScaffold(
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .size(26.dp)
                                         .clip(CircleShape)
                                         .background(
                                             if (isGuestMode) MaterialTheme.colorScheme.secondary
@@ -453,8 +483,10 @@ fun MainHudScaffold(
                                     }
                                 }
                                 Text(
-                                    text = if (isGuestMode) "Guest" else userDisplayName.take(12),
+                                    text = if (isGuestMode) "Guest" else userDisplayName.take(9),
                                     style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = if (isGuestMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
@@ -624,6 +656,9 @@ fun MainHudScaffold(
             savedAccounts = prefsState.savedAccounts,
             themeMode = prefsState.themeMode,
             accentTheme = prefsState.accentTheme,
+            serverSyncState = serverSyncState,
+            activeVehicleLabel = vehicleProfile.vehicleClass,
+            onRetryCloudSync = { viewModel.retryCloudSync() },
             onSelectThemeMode = onSelectThemeMode,
             onSelectAccentTheme = onSelectAccentTheme,
             onUpdateGuestName = onUpdateGuestName,

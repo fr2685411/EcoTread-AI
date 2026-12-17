@@ -60,6 +60,26 @@ val TealContainer = Color(0xFF09322F)
 val OnTeal = Color(0xFFCCFBF1)
 val TealLightContainer = Color(0xFFCCFBF1)
 
+// AMOLED Pure Black Surfaces
+val AmoledPitchBg = Color(0xFF000000)
+val AmoledSurface = Color(0xFF070A0E)
+val AmoledSurfaceContainer = Color(0xFF0E1319)
+val AmoledSurfaceElevated = Color(0xFF161D26)
+val AmoledOutline = Color(0xFF23303E)
+
+// Extended Theme Accents (Violet Turbo & Crimson GT)
+val VioletPrimary = Color(0xFF8B5CF6)
+val VioletContainer = Color(0xFF27174F)
+val OnViolet = Color(0xFFEDE9FE)
+val VioletDarkText = Color(0xFF6D28D9)
+val VioletLightContainer = Color(0xFFEDE9FE)
+
+val RoseSportPrimary = Color(0xFFF43F5E)
+val RoseSportContainer = Color(0xFF43111E)
+val OnRoseSport = Color(0xFFFFE4E6)
+val RoseSportDarkText = Color(0xFFBE123C)
+val RoseSportLightContainer = Color(0xFFFFE4E6)
+
 // Text Tokens
 val TextPrimary = Color(0xFFF1F5F9)
 val TextSecondary = Color(0xFF94A3B8)

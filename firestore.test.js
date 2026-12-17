@@ -283,8 +283,18 @@ test("Owner can create, read, and partially update /users/{userId} profile while
       powertrain: "EV",
       kerbWeightKg: 1510,
       passengerCargoKg: 150,
+      themeMode: "AMOLED",
+      accentTheme: "VIOLET_TURBO",
       customVehiclesJson: "[{\"id\":\"custom_byd_seal\"}]",
       updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject invalid theme enum
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      accentTheme: "UNKNOWN_THEME",
+      updatedAt: new Date(Date.now() - 800),
     })
   );
 

@@ -45,11 +45,14 @@ service cloud.firestore {
     }
 
     function isValidThemeMode(val) {
-      return val in ['DARK', 'LIGHT', 'SYSTEM'];
+      return val in ['DARK', 'AMOLED', 'LIGHT', 'SYSTEM'];
     }
 
     function isValidAccentTheme(val) {
-      return val in ['EMERALD_HUD', 'CYAN_PULSE', 'AMBER_SPORT', 'COBALT_EV'];
+      return val in [
+        'EMERALD_HUD', 'CYAN_PULSE', 'AMBER_SPORT', 'COBALT_EV',
+        'VIOLET_TURBO', 'CRIMSON_GT', 'MATERIAL_YOU'
+      ];
     }
 
     function isValidUserProfile(data, userId) {

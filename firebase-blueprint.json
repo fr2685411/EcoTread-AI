@@ -143,8 +143,8 @@
         "priorBrakeWearPercent": { "type": "number", "description": "Baseline brake pad wear percent (0-100)." },
         "priorTireWearPercent": { "type": "number", "description": "Baseline tire wear percent (0-100)." },
         "customVehiclesJson": { "type": "string", "description": "JSON array of Search-grounded custom IndianVehicleSpec records." },
-        "themeMode": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"], "description": "Synced display theme mode." },
-        "accentTheme": { "type": "string", "enum": ["EMERALD_HUD", "CYAN_PULSE", "AMBER_SPORT", "COBALT_EV"], "description": "Synced HUD accent theme." },
+        "themeMode": { "type": "string", "enum": ["DARK", "AMOLED", "LIGHT", "SYSTEM"], "description": "Synced display theme mode." },
+        "accentTheme": { "type": "string", "enum": ["EMERALD_HUD", "CYAN_PULSE", "AMBER_SPORT", "COBALT_EV", "VIOLET_TURBO", "CRIMSON_GT", "MATERIAL_YOU"], "description": "Synced HUD accent theme." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },

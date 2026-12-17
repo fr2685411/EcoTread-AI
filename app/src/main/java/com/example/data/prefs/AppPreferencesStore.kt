@@ -23,8 +23,9 @@ private val Context.ecoTreadDataStore by preferencesDataStore(name = "ecotread_p
 
 enum class ThemeMode(val label: String) {
     DARK("Dark"),
+    AMOLED("OLED"),
     LIGHT("Light"),
-    SYSTEM("System");
+    SYSTEM("Auto");
 
     companion object {
         fun fromRaw(raw: String?): ThemeMode =
@@ -32,11 +33,14 @@ enum class ThemeMode(val label: String) {
     }
 }
 
-enum class HudAccentTheme(val label: String) {
-    EMERALD_HUD("Emerald HUD"),
-    CYAN_PULSE("Cyan Pulse"),
-    AMBER_SPORT("Amber Sport"),
-    COBALT_EV("Cobalt EV");
+enum class HudAccentTheme(val label: String, val tagline: String) {
+    EMERALD_HUD("Emerald HUD", "Eco & Amber"),
+    CYAN_PULSE("Cyan Pulse", "Telemetry & Indigo"),
+    AMBER_SPORT("Amber Sport", "Track Gold & Green"),
+    COBALT_EV("Cobalt EV", "Electric Blue & Teal"),
+    VIOLET_TURBO("Violet Turbo", "Ultraviolet & Cyan"),
+    CRIMSON_GT("Crimson GT", "Apex Red & Gold"),
+    MATERIAL_YOU("Dynamic You", "Wallpaper Palette");
 
     companion object {
         fun fromRaw(raw: String?): HudAccentTheme =
