@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
@@ -31,11 +36,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Science
@@ -71,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AssistantActionId
 import com.example.data.model.AssistantMessage
 import com.example.data.model.VehicleProfile
+import com.example.ui.voice.VoiceCoachManager
 
 private val ASSISTANT_QUICK_PROMPTS = listOf(
     "Guide me on this tab",
@@ -87,6 +96,9 @@ fun EcoTreadAssistantSheet(
     isLoading: Boolean,
     vehicleProfile: VehicleProfile,
     currentRouteLabel: String,
+    voiceCoachEnabled: Boolean = false,
+    onToggleVoiceCoach: () -> Unit = {},
+    onVoiceStatusFeedback: (String) -> Unit = {},
     onSendMessage: (String) -> Unit,
     onExecuteAction: (AssistantActionId) -> Unit,
     onClearChat: () -> Unit,
@@ -95,6 +107,20 @@ fun EcoTreadAssistantSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
     var inputText by remember { mutableStateOf("") }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                onSendMessage(spoken)
+            }
+        }
+    }
 
     LaunchedEffect(messages.size, isLoading) {
         val targetIndex = (messages.size - 1).coerceAtLeast(0)
@@ -164,15 +190,27 @@ fun EcoTreadAssistantSheet(
                         )
                     }
                 }
-                IconButton(
-                    onClick = onClearChat,
-                    modifier = Modifier.testTag("clear_assistant_chat")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteSweep,
-                        contentDescription = "Reset assistant chat",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onToggleVoiceCoach,
+                        modifier = Modifier.testTag("toggle_voice_coach")
+                    ) {
+                        Icon(
+                            imageVector = if (voiceCoachEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                            contentDescription = if (voiceCoachEnabled) "Disable spoken voice coach" else "Enable spoken voice coach",
+                            tint = if (voiceCoachEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearChat,
+                        modifier = Modifier.testTag("clear_assistant_chat")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = "Reset assistant chat",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -246,6 +284,32 @@ fun EcoTreadAssistantSheet(
                         .weight(1f)
                         .testTag("assistant_input_field")
                 )
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = CircleShape
+                ) {
+                    IconButton(
+                        onClick = {
+                            if (!isLoading) {
+                                try {
+                                    speechLauncher.launch(VoiceCoachManager.buildSpeechInputIntent())
+                                } catch (_: ActivityNotFoundException) {
+                                    onVoiceStatusFeedback("Voice input is unavailable on this device.")
+                                }
+                            }
+                        },
+                        enabled = !isLoading,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("assistant_mic_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Mic,
+                            contentDescription = "Ask by voice",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
                 Surface(
                     color = if (inputText.isNotBlank() && !isLoading) {
                         MaterialTheme.colorScheme.primary

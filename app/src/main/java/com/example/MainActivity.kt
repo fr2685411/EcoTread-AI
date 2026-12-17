@@ -60,9 +60,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,6 +119,8 @@ import com.example.ui.screens.LiveMapScreen
 import com.example.ui.screens.RiskMatrixScreen
 import com.example.ui.screens.TripHistoryScreen
 import com.example.ui.theme.EcoTreadTheme
+import com.example.ui.voice.VoiceCoachCueFormatter
+import com.example.ui.voice.VoiceCoachManager
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -280,6 +284,10 @@ fun EcoTreadRoot(
                         },
                         onRemoveSavedAccount = { uid ->
                             scope.launch { prefsStore.removeSavedAccount(uid) }
+                        },
+                        onToggleVoiceCoach = {
+                            val next = !prefsState.voiceCoachEnabled
+                            scope.launch { prefsStore.setVoiceCoachEnabled(next) }
                         }
                     )
                 }
@@ -307,7 +315,8 @@ fun MainHudScaffold(
     onUpdateGuestName: (String) -> Unit,
     onSwitchToGuestMode: () -> Unit,
     onExitGuestToSignIn: () -> Unit,
-    onRemoveSavedAccount: (String) -> Unit
+    onRemoveSavedAccount: (String) -> Unit,
+    onToggleVoiceCoach: () -> Unit = {}
 ) {
     val isGuestMode = currentUser == null
     val sessionUid = currentUser?.uid ?: "guest_local"
@@ -393,6 +402,55 @@ fun MainHudScaffold(
     var focusedMapTarget by remember { mutableStateOf<AppDeepLinkTarget?>(null) }
     var initialMatrixFilter by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val voiceContext = LocalContext.current
+    val voiceCoach = remember(voiceContext) { VoiceCoachManager(voiceContext) }
+    var lastSpokenAlertMs by remember { mutableLongStateOf(0L) }
+    var lastSpokenAdvisoryTitle by remember { mutableStateOf<String?>(null) }
+    var lastSpokenAssistantMsgId by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(voiceCoach) {
+        onDispose { voiceCoach.shutdown() }
+    }
+
+    LaunchedEffect(
+        prefsState.voiceCoachEnabled,
+        liveTelemetry.isRecording,
+        liveTelemetry.isPaused,
+        liveTelemetry.longitudinalYMs2,
+        liveTelemetry.verticalZMs2
+    ) {
+        if (!prefsState.voiceCoachEnabled || !liveTelemetry.isRecording || liveTelemetry.isPaused) return@LaunchedEffect
+        val spikeMsg = VoiceCoachCueFormatter.formatLiveSpikeSpeech(
+            brakingYMs2 = liveTelemetry.longitudinalYMs2,
+            shockZMs2 = liveTelemetry.verticalZMs2
+        ) ?: return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (now - lastSpokenAlertMs >= 16_000L) {
+            lastSpokenAlertMs = now
+            voiceCoach.speak(spikeMsg, flushQueue = true)
+        }
+    }
+
+    LaunchedEffect(prefsState.voiceCoachEnabled, liveTelemetry.isRecording, approachingAdvisory?.title) {
+        val adv = approachingAdvisory ?: return@LaunchedEffect
+        if (!prefsState.voiceCoachEnabled || !liveTelemetry.isRecording || liveTelemetry.isPaused) return@LaunchedEffect
+        if (adv.title == lastSpokenAdvisoryTitle) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (now - lastSpokenAlertMs >= 14_000L) {
+            lastSpokenAlertMs = now
+            lastSpokenAdvisoryTitle = adv.title
+            voiceCoach.speak(VoiceCoachCueFormatter.formatAdvisorySpeech(adv), flushQueue = false)
+        }
+    }
+
+    LaunchedEffect(prefsState.voiceCoachEnabled, assistantMessages.lastOrNull()?.id) {
+        if (!prefsState.voiceCoachEnabled) return@LaunchedEffect
+        val latest = assistantMessages.lastOrNull() ?: return@LaunchedEffect
+        if (!latest.isUser && latest.id != "welcome_assistant" && latest.id != lastSpokenAssistantMsgId) {
+            lastSpokenAssistantMsgId = latest.id
+            voiceCoach.speak(latest.text, flushQueue = true)
+        }
+    }
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage ?: return@LaunchedEffect
@@ -717,6 +775,10 @@ fun MainHudScaffold(
                                     navigateTo(AppLinkConstants.ROUTE_LIVE_MAP)
                                 },
                                 onAdvanceStatus = { hazard -> viewModel.advanceHazardStatus(hazard) },
+                                onAskAssistant = { prompt ->
+                                    showAssistantSheet = true
+                                    viewModel.sendAssistantQuery(prompt, currentRoute)
+                                },
                                 onRetrySync = { viewModel.retryCloudSync() }
                             )
                         }
@@ -782,6 +844,11 @@ fun MainHudScaffold(
                 )
                 navigateTo(AppLinkConstants.ROUTE_LIVE_MAP)
             },
+            onAskAssistant = { prompt ->
+                viewModel.closeReportModal()
+                showAssistantSheet = true
+                viewModel.sendAssistantQuery(prompt, currentRoute)
+            },
             onDismiss = { viewModel.closeReportModal() }
         )
     }
@@ -799,6 +866,14 @@ fun MainHudScaffold(
             isLoading = assistantLoading,
             vehicleProfile = vehicleProfile,
             currentRouteLabel = routeLabel,
+            voiceCoachEnabled = prefsState.voiceCoachEnabled,
+            onToggleVoiceCoach = {
+                val turningOff = prefsState.voiceCoachEnabled
+                if (turningOff) voiceCoach.stopSpeaking()
+                onToggleVoiceCoach()
+                localSnackbar = if (turningOff) "Voice Coach muted." else "Voice Coach enabled for alerts & AI replies."
+            },
+            onVoiceStatusFeedback = { msg -> localSnackbar = msg },
             onSendMessage = { question ->
                 viewModel.sendAssistantQuery(question, currentRoute)
             },

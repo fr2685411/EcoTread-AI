@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddRoad
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Share
@@ -64,6 +65,7 @@ fun RiskMatrixScreen(
     initialPriorityFilter: String? = null,
     onViewOnLiveMap: (MunicipalHazardRecord) -> Unit,
     onAdvanceStatus: (MunicipalHazardRecord) -> Unit,
+    onAskAssistant: (String) -> Unit = {},
     onRetrySync: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -342,6 +344,21 @@ fun RiskMatrixScreen(
                                             Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("Share Link")
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                onAskAssistant(
+                                                    "Explain ${hazard.riskPriority} hazard at ${hazard.locationLabel} (${hazard.detectedDefectType}) and repair priority"
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("ask_ai_hazard_${hazard.id}")
+                                        ) {
+                                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Ask AI")
                                         }
 
                                         if (status != HazardStatus.RESOLVED) {

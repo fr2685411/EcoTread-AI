@@ -62,7 +62,8 @@ data class AppPreferencesState(
     val selectedVehicleId: String = "tata_nexon_petrol",
     val savedAccounts: List<SavedAccountEntry> = emptyList(),
     val isGuestMode: Boolean = false,
-    val guestDisplayName: String = "Guest Driver"
+    val guestDisplayName: String = "Guest Driver",
+    val voiceCoachEnabled: Boolean = false
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -78,6 +79,7 @@ class AppPreferencesStore(private val context: Context) {
         val GUEST_DISPLAY_NAME = stringPreferencesKey("guest_display_name")
         val GUEST_TRIPS_JSON = stringPreferencesKey("guest_trips_json")
         val GUEST_HAZARDS_JSON = stringPreferencesKey("guest_hazards_json")
+        val VOICE_COACH_ENABLED = booleanPreferencesKey("voice_coach_enabled")
     }
 
     val preferencesFlow: Flow<AppPreferencesState> = appContext.ecoTreadDataStore.data.map { prefs ->
@@ -87,7 +89,8 @@ class AppPreferencesStore(private val context: Context) {
             selectedVehicleId = prefs[Keys.SELECTED_VEHICLE_ID] ?: "tata_nexon_petrol",
             savedAccounts = decodeAccounts(prefs[Keys.SAVED_ACCOUNTS_JSON]),
             isGuestMode = prefs[Keys.IS_GUEST_MODE] ?: false,
-            guestDisplayName = prefs[Keys.GUEST_DISPLAY_NAME]?.takeIf { it.isNotBlank() } ?: "Guest Driver"
+            guestDisplayName = prefs[Keys.GUEST_DISPLAY_NAME]?.takeIf { it.isNotBlank() } ?: "Guest Driver",
+            voiceCoachEnabled = prefs[Keys.VOICE_COACH_ENABLED] ?: false
         )
     }
 
@@ -114,6 +117,12 @@ class AppPreferencesStore(private val context: Context) {
     suspend fun setSelectedVehicleId(vehicleId: String) {
         appContext.ecoTreadDataStore.edit { prefs ->
             prefs[Keys.SELECTED_VEHICLE_ID] = vehicleId
+        }
+    }
+
+    suspend fun setVoiceCoachEnabled(enabled: Boolean) {
+        appContext.ecoTreadDataStore.edit { prefs ->
+            prefs[Keys.VOICE_COACH_ENABLED] = enabled
         }
     }
 

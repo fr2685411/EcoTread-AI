@@ -410,5 +410,25 @@ class En237ModelTest {
         assertTrue(summary.unlockedBadges.contains(com.example.data.model.EcoBadge.FEATHERFOOT_PRO))
         assertTrue(summary.unlockedBadges.contains(com.example.data.model.EcoBadge.CORRIDOR_GUARDIAN))
     }
+
+    @Test
+    fun `voice coach cue formatter produces cues only for severe spikes and formats advisories`() {
+        assertEquals(null, com.example.ui.voice.VoiceCoachCueFormatter.formatLiveSpikeSpeech(-1.8, 1.5))
+        val brakeCue = com.example.ui.voice.VoiceCoachCueFormatter.formatLiveSpikeSpeech(-5.0, 1.0)
+        assertTrue(brakeCue != null && brakeCue.contains("Hard braking", ignoreCase = true))
+        val joltCue = com.example.ui.voice.VoiceCoachCueFormatter.formatLiveSpikeSpeech(-1.0, 6.1)
+        assertTrue(joltCue != null && joltCue.contains("pothole", ignoreCase = true))
+
+        val critical = com.example.data.model.DriverHazardAdvisory(
+            title = "Deep Pothole · 350m ahead",
+            subtitle = "Tonk Road · P1",
+            distanceKm = 0.35,
+            severityBadge = "CRITICAL (P1)",
+            isCritical = true
+        )
+        val spoken = com.example.ui.voice.VoiceCoachCueFormatter.formatAdvisorySpeech(critical)
+        assertTrue(spoken.contains("Critical road alert ahead"))
+        assertTrue(spoken.contains("Deep Pothole"))
+    }
 }
 
