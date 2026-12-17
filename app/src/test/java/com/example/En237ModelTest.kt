@@ -430,5 +430,25 @@ class En237ModelTest {
         assertTrue(spoken.contains("Critical road alert ahead"))
         assertTrue(spoken.contains("Deep Pothole"))
     }
+
+    @Test
+    fun `quick hazard preset and offline tile bounds clamp coordinates cleanly`() {
+        val rec = com.example.data.model.QuickHazardPreset.POTHOLE.toHazardRecord(
+            userId = "user_1",
+            lat = 26.9124,
+            lng = 75.7873,
+            corridor = "Tonk Road Jaipur"
+        )
+        assertEquals("CRITICAL (P1)", rec.riskPriority)
+        assertEquals(HazardStatus.OPEN.name, rec.status)
+        assertTrue(rec.locationLabel.contains("26.9124"))
+        assertEquals("JDA", rec.jurisdictionAgency)
+
+        val bounds = com.example.navigation.OsmMapHelper.buildOfflineBounds(26.9124, 75.7873, 0.025)
+        assertEquals(26.9374, bounds.north, 0.0001)
+        assertEquals(26.8874, bounds.south, 0.0001)
+        assertEquals(75.8123, bounds.east, 0.0001)
+        assertEquals(75.7623, bounds.west, 0.0001)
+    }
 }
 

@@ -505,4 +505,43 @@ class TripRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun saveQuickHazardReport(
+        userId: String,
+        hazard: MunicipalHazardRecord
+    ): Result<String> {
+        var docPath = "users/$userId/hazards"
+        return try {
+            val uid = requireAuthorizedUserId(userId)
+            val activeDb = requireDb()
+            val hazardRef = activeDb.collection("users").document(uid).collection("hazards").document()
+            docPath = hazardRef.path
+            val lat = if (hazard.lat.isFinite()) hazard.lat.coerceIn(-90.0, 90.0) else 0.0
+            val lng = if (hazard.lng.isFinite()) hazard.lng.coerceIn(-180.0, 180.0) else 0.0
+            val hazardData = mapOf(
+                "userId" to uid,
+                "tripId" to hazard.tripId.trim().ifBlank { "quick_report" }.take(64),
+                "corridor" to hazard.corridor.trim().ifBlank { "Live Reported Corridor" }.take(140),
+                "hotspotId" to hazard.hotspotId.trim().ifBlank { "USR-1001" }.take(64),
+                "lat" to lat,
+                "lng" to lng,
+                "locationLabel" to hazard.locationLabel.trim().ifBlank { "Road Hazard" }.take(160),
+                "riskPriority" to normalizeRiskPriority(hazard.riskPriority),
+                "detectedDefectType" to hazard.detectedDefectType.trim().ifBlank { "Surface Defect" }.take(160),
+                "estimatedPm10SpikeMg" to hazard.estimatedPm10SpikeMg.safeFiniteNonNegative(),
+                "recommendedAuthorityAction" to hazard.recommendedAuthorityAction.trim().ifBlank { "Inspect road segment." }.take(400),
+                "jurisdictionAgency" to hazard.jurisdictionAgency.trim().ifBlank { "JDA / JMC" }.take(32),
+                "status" to HazardStatus.OPEN.name,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            hazardRef.set(hazardData).await()
+            Result.success(hazardRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
 }

@@ -740,6 +740,9 @@ fun MainHudScaffold(
                                 onRefreshWebRoadOverlay = { lat, lng -> viewModel.refreshWebRoadOverlay(lat, lng) },
                                 onStartLiveTrip = { granted -> viewModel.startLiveRecording(granted) },
                                 onStopAndAnalyzeTrip = { viewModel.stopAndAnalyzeLiveTrip() },
+                                onReportQuickHazard = { lat, lng, corridor, preset ->
+                                    viewModel.reportQuickHazard(lat, lng, corridor, preset)
+                                },
                                 onStatusFeedback = { msg -> localSnackbar = msg }
                             )
                         }

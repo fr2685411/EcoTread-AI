@@ -5,9 +5,19 @@ import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.cachemanager.CacheManager
 import org.osmdroid.tileprovider.tilesource.ITileSource
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.views.MapView
 import java.io.File
+
+data class OfflineCorridorBounds(
+    val north: Double,
+    val south: Double,
+    val east: Double,
+    val west: Double
+)
 
 enum class OsmMapStyle(
     val title: String,
@@ -77,6 +87,60 @@ object OsmMapHelper {
             setSize(sizePx, sizePx)
             setColor(fillColorInt)
             setStroke(strokePx, strokeColorInt)
+        }
+    }
+
+    fun buildOfflineBounds(
+        centerLat: Double,
+        centerLng: Double,
+        deltaDeg: Double = 0.025
+    ): OfflineCorridorBounds {
+        val safeLat = if (centerLat.isFinite()) centerLat.coerceIn(-85.0, 85.0) else 26.9124
+        val safeLng = if (centerLng.isFinite()) centerLng.coerceIn(-179.0, 179.0) else 75.7873
+        val d = deltaDeg.coerceIn(0.005, 0.25)
+        return OfflineCorridorBounds(
+            north = (safeLat + d).coerceAtMost(85.0),
+            south = (safeLat - d).coerceAtLeast(-85.0),
+            east = (safeLng + d).coerceAtMost(180.0),
+            west = (safeLng - d).coerceAtLeast(-180.0)
+        )
+    }
+
+    fun cacheCorridorTiles(
+        context: Context,
+        mapView: MapView,
+        centerLat: Double,
+        centerLng: Double,
+        onStatus: (String) -> Unit
+    ) {
+        val bounds = buildOfflineBounds(centerLat, centerLng)
+        val box = BoundingBox(bounds.north, bounds.east, bounds.south, bounds.west)
+        runCatching {
+            val cacheManager = CacheManager(mapView)
+            cacheManager.downloadAreaAsync(
+                context,
+                box,
+                12,
+                15,
+                object : CacheManager.CacheManagerCallback {
+                    override fun onTaskComplete() {
+                        onStatus("Offline street tiles cached for this corridor (Z12-Z15).")
+                    }
+
+                    override fun onTaskFailed(errors: Int) {
+                        onStatus("Offline cache finished with $errors tile retry error(s).")
+                    }
+
+                    override fun updateProgress(progress: Int, currentZoomLevel: Int, zoomMin: Int, zoomMax: Int) = Unit
+                    override fun downloadStarted() {
+                        onStatus("Caching offline OSM tiles for nearby corridor...")
+                    }
+
+                    override fun setPossibleTilesInArea(total: Int) = Unit
+                }
+            )
+        }.onFailure { err ->
+            onStatus("Unable to start offline tile cache: ${err.localizedMessage ?: "error"}")
         }
     }
 }

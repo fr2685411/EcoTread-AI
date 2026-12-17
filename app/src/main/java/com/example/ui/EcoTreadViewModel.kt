@@ -21,6 +21,7 @@ import com.example.data.model.IndianVehicleSpec
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.PowertrainType
+import com.example.data.model.QuickHazardPreset
 import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
 import com.example.data.model.UserProfileRecord
@@ -763,6 +764,36 @@ class EcoTreadViewModel(
                     _snackbarMessage.value = "${hazard.hotspotId} marked ${next.label}"
                 } else {
                     val err = res.exceptionOrNull()?.localizedMessage ?: "Failed to update ticket status"
+                    _lastSyncWriteError.value = err
+                    _snackbarMessage.value = err
+                }
+            }
+        }
+    }
+
+    fun reportQuickHazard(
+        lat: Double,
+        lng: Double,
+        corridor: String,
+        preset: QuickHazardPreset
+    ) {
+        val hazard = preset.toHazardRecord(
+            userId = currentUserId,
+            lat = lat,
+            lng = lng,
+            corridor = corridor
+        )
+        viewModelScope.launch {
+            if (isGuestMode) {
+                prefsStore.saveGuestHazard(hazard)
+                _snackbarMessage.value = "Reported ${preset.shortLabel} (${hazard.hotspotId}) locally."
+            } else {
+                val res = repository.saveQuickHazardReport(currentUserId, hazard)
+                if (res.isSuccess) {
+                    _lastSyncWriteError.value = null
+                    _snackbarMessage.value = "Reported ${preset.shortLabel} (${hazard.hotspotId}) to Risk Matrix."
+                } else {
+                    val err = res.exceptionOrNull()?.localizedMessage ?: "Failed to save hazard report."
                     _lastSyncWriteError.value = err
                     _snackbarMessage.value = err
                 }

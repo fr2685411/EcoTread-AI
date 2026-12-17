@@ -371,3 +371,76 @@ object HazardProximityHelper {
     }
 }
 
+/**
+ * 1-tap Waze-style quick hazard report presets for [LiveMapScreen].
+ */
+enum class QuickHazardPreset(
+    val shortLabel: String,
+    val title: String,
+    val riskPriority: String,
+    val defectType: String,
+    val pm10SpikeMg: Double,
+    val recommendedAction: String
+) {
+    POTHOLE(
+        shortLabel = "Pothole",
+        title = "Reported Pothole Crater",
+        riskPriority = "CRITICAL (P1)",
+        defectType = "Severe Pothole Crater",
+        pm10SpikeMg = 18.5,
+        recommendedAction = "Emergency cold-mix asphalt patching & warning cones."
+    ),
+    WATERLOGGING(
+        shortLabel = "Waterlog",
+        title = "Reported Stormwater Ponding",
+        riskPriority = "HIGH (P2)",
+        defectType = "Stormwater Ponding / Hydroplaning",
+        pm10SpikeMg = 14.0,
+        recommendedAction = "Clear storm drains and inspect surface drainage."
+    ),
+    SPEED_BREAKER(
+        shortLabel = "Breaker",
+        title = "Unmarked Speed Breaker",
+        riskPriority = "HIGH (P2)",
+        defectType = "Unpainted High-Profile Speed Hump",
+        pm10SpikeMg = 12.2,
+        recommendedAction = "Paint retroreflective warning stripes and add sign."
+    ),
+    CONGESTION(
+        shortLabel = "Traffic",
+        title = "Stop-Start Congestion Zone",
+        riskPriority = "MEDIUM (P3)",
+        defectType = "Dense Stop-Start Brake Dust Corridor",
+        pm10SpikeMg = 9.6,
+        recommendedAction = "Retiming intersection cycle to curb braking bursts."
+    );
+
+    fun toHazardRecord(
+        userId: String,
+        lat: Double,
+        lng: Double,
+        corridor: String
+    ): MunicipalHazardRecord {
+        val nowMs = System.currentTimeMillis()
+        val safeLat = if (lat.isFinite()) lat.coerceIn(-90.0, 90.0) else 26.9124
+        val safeLng = if (lng.isFinite()) lng.coerceIn(-180.0, 180.0) else 75.7873
+        val cleanCorridor = corridor.trim().ifBlank { "Live Reported Corridor" }.take(140)
+        return MunicipalHazardRecord(
+            id = "rep_${nowMs}",
+            userId = userId,
+            tripId = "quick_report",
+            corridor = cleanCorridor,
+            hotspotId = "USR-${(nowMs % 9000L) + 1000L}",
+            lat = safeLat,
+            lng = safeLng,
+            locationLabel = "${title} (${String.format(java.util.Locale.US, "%.4f, %.4f", safeLat, safeLng)})",
+            riskPriority = riskPriority,
+            detectedDefectType = defectType,
+            estimatedPm10SpikeMg = pm10SpikeMg,
+            recommendedAuthorityAction = recommendedAction,
+            jurisdictionAgency = inferCivicJurisdictionAgency(cleanCorridor),
+            status = HazardStatus.OPEN.name
+        )
+    }
+}
+

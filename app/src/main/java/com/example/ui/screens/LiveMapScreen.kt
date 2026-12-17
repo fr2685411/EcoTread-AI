@@ -36,15 +36,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -95,6 +98,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.MunicipalHazardRecord
+import com.example.data.model.QuickHazardPreset
 import com.example.data.model.RoadSurfaceCondition
 import com.example.data.model.TrafficLevel
 import com.example.data.model.VehicleProfile
@@ -151,6 +155,7 @@ fun LiveMapScreen(
     onRefreshWebRoadOverlay: (Double, Double) -> Unit,
     onStartLiveTrip: (Boolean) -> Unit,
     onStopAndAnalyzeTrip: () -> Unit,
+    onReportQuickHazard: (Double, Double, String, QuickHazardPreset) -> Unit = { _, _, _, _ -> },
     onStatusFeedback: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -178,6 +183,8 @@ fun LiveMapScreen(
     var showSharpTurns by remember { mutableStateOf(true) }
     var showDemoOverlay by remember { mutableStateOf(false) }
     var selectedCorridorId by remember { mutableStateOf<String?>(null) }
+    var courseUpEnabled by remember { mutableStateOf(false) }
+    var showQuickReportTray by remember { mutableStateOf(false) }
 
     var focusCenterLat by remember { mutableDoubleStateOf(focusedDeepLink?.lat ?: liveTelemetry.currentLat) }
     var focusCenterLng by remember { mutableDoubleStateOf(focusedDeepLink?.lng ?: liveTelemetry.currentLng) }
@@ -325,6 +332,27 @@ fun LiveMapScreen(
     )
     val latestWeatherGrip by rememberUpdatedState(webRoadOverlay.weatherGrip.gripCondition)
     val showMapDetails = isInspectorExpanded || selectedPin != null
+
+    LaunchedEffect(
+        courseUpEnabled,
+        liveTelemetry.isRecording,
+        liveTelemetry.hasGpsFix,
+        liveTelemetry.currentLat,
+        liveTelemetry.currentLng,
+        liveTelemetry.bearingDeg
+    ) {
+        if (courseUpEnabled && liveTelemetry.hasGpsFix) {
+            focusCenterLat = liveTelemetry.currentLat
+            focusCenterLng = liveTelemetry.currentLng
+            mapView.controller.animateTo(GeoPoint(liveTelemetry.currentLat, liveTelemetry.currentLng))
+            if (liveTelemetry.speedKmh >= 4.0) {
+                mapView.mapOrientation = -liveTelemetry.bearingDeg
+            }
+        } else if (!courseUpEnabled && mapView.mapOrientation != 0f) {
+            mapView.mapOrientation = 0f
+            mapView.invalidate()
+        }
+    }
 
     LaunchedEffect(mapStyle, isDarkTheme) {
         val targetSource = OsmMapHelper.tileSourceFor(mapStyle)
@@ -547,6 +575,30 @@ fun LiveMapScreen(
                         .height(48.dp)
                         .testTag("open_corridors_chip")
                 )
+
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        val center = mapView.mapCenter
+                        OsmMapHelper.cacheCorridorTiles(
+                            context = context,
+                            mapView = mapView,
+                            centerLat = center.latitude,
+                            centerLng = center.longitude,
+                            onStatus = onStatusFeedback
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Save Offline") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("cache_offline_tiles_chip")
+                )
             }
         }
 
@@ -586,42 +638,122 @@ fun LiveMapScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.End
         ) {
-            FloatingActionButton(
-                onClick = {
-                    if (!hasLocationPermission) {
-                        permissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
+            AnimatedVisibility(visible = showQuickReportTray) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                    shape = MaterialTheme.shapes.medium,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "1-Tap Hazard Report at Current Pin",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                    } else {
-                        onRefreshLiveLocation(true)
-                        selectedCorridorId = null
-                        selectedPin = null
-                        isInspectorExpanded = false
-                        focusCenterLat = liveTelemetry.currentLat
-                        focusCenterLng = liveTelemetry.currentLng
-                        onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
-                        moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 16f)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            QuickHazardPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        showQuickReportTray = false
+                                        val reportLat = if (liveTelemetry.hasGpsFix) liveTelemetry.currentLat else mapView.mapCenter.latitude
+                                        val reportLng = if (liveTelemetry.hasGpsFix) liveTelemetry.currentLng else mapView.mapCenter.longitude
+                                        onReportQuickHazard(reportLat, reportLng, vehicleProfile.corridor, preset)
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.ReportProblem, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text(preset.shortLabel) },
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .testTag("quick_report_${preset.name.lowercase()}")
+                                )
+                            }
+                        }
                     }
-                },
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = if (hasLocationPermission && liveTelemetry.hasGpsFix) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.testTag("recenter_map_fab")
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (hasLocationPermission && liveTelemetry.hasGpsFix) {
-                        Icons.Filled.MyLocation
-                    } else {
-                        Icons.Filled.GpsFixed
+                FloatingActionButton(
+                    onClick = { showQuickReportTray = !showQuickReportTray },
+                    containerColor = if (showQuickReportTray) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.errorContainer,
+                    contentColor = if (showQuickReportTray) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.testTag("quick_hazard_report_fab")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ReportProblem,
+                        contentDescription = "Quick report road hazard"
+                    )
+                }
+
+                FloatingActionButton(
+                    onClick = {
+                        val next = !courseUpEnabled
+                        courseUpEnabled = next
+                        onStatusFeedback(if (next) "Course-Up heading rotation enabled." else "North-Up map orientation restored.")
                     },
-                    contentDescription = "Recenter on live GPS location"
-                )
+                    containerColor = if (courseUpEnabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    contentColor = if (courseUpEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("course_up_map_fab")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Explore,
+                        contentDescription = "Toggle Course-Up heading follow"
+                    )
+                }
+
+                FloatingActionButton(
+                    onClick = {
+                        if (!hasLocationPermission) {
+                            permissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        } else {
+                            onRefreshLiveLocation(true)
+                            selectedCorridorId = null
+                            selectedPin = null
+                            isInspectorExpanded = false
+                            focusCenterLat = liveTelemetry.currentLat
+                            focusCenterLng = liveTelemetry.currentLng
+                            onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
+                            moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 16f)
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = if (hasLocationPermission && liveTelemetry.hasGpsFix) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.testTag("recenter_map_fab")
+                ) {
+                    Icon(
+                        imageVector = if (hasLocationPermission && liveTelemetry.hasGpsFix) {
+                            Icons.Filled.MyLocation
+                        } else {
+                            Icons.Filled.GpsFixed
+                        },
+                        contentDescription = "Recenter on live GPS location"
+                    )
+                }
             }
 
             val mapPulse by rememberInfiniteTransition(label = "MapPulse").animateFloat(

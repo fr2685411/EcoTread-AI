@@ -230,6 +230,20 @@ class AppPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun saveGuestHazard(hazard: MunicipalHazardRecord) {
+        val dated = if (hazard.createdAt == null) {
+            val now = Timestamp(Date())
+            hazard.copy(createdAt = now, updatedAt = now)
+        } else {
+            hazard
+        }
+        appContext.ecoTreadDataStore.edit { prefs ->
+            val currentHazards = decodeGuestHazards(prefs[Keys.GUEST_HAZARDS_JSON]).toMutableList()
+            currentHazards.add(0, dated)
+            prefs[Keys.GUEST_HAZARDS_JSON] = encodeGuestHazards(currentHazards.take(100))
+        }
+    }
+
     suspend fun deleteGuestTrip(tripId: String) {
         appContext.ecoTreadDataStore.edit { prefs ->
             val updatedTrips = decodeGuestTrips(prefs[Keys.GUEST_TRIPS_JSON])
