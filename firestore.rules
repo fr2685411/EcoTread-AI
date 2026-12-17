@@ -1,0 +1,163 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidPowertrain(val) {
+      return val in ['ICE_PETROL', 'ICE_DIESEL', 'HYBRID', 'EV'];
+    }
+
+    function isValidPriority(val) {
+      return val in ['CRITICAL (P1)', 'HIGH (P2)', 'MODERATE (P3)', 'LOW (P4)'];
+    }
+
+    function isValidHazardStatus(val) {
+      return val in ['OPEN', 'DISPATCHED', 'RESOLVED'];
+    }
+
+    function isValidTripRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+             data.corridor is string && data.corridor.size() >= 1 && data.corridor.size() <= 140 &&
+             data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 5000 &&
+             data.vehicleClass is string && data.vehicleClass.size() >= 1 && data.vehicleClass.size() <= 60 &&
+             isValidPowertrain(data.powertrain) &&
+             data.estimatedMassKg is int && data.estimatedMassKg >= 400 && data.estimatedMassKg <= 40000 &&
+             data.demoMode is bool &&
+             data.ecoDrivingScore is int && data.ecoDrivingScore >= 0 && data.ecoDrivingScore <= 100 &&
+             data.roadQualityIndex is int && data.roadQualityIndex >= 0 && data.roadQualityIndex <= 100 &&
+             data.filteredFalsePositivesCount is int && data.filteredFalsePositivesCount >= 0 && data.filteredFalsePositivesCount <= 10000 &&
+             data.brakePm25Mg is number && data.brakePm25Mg >= 0 &&
+             data.brakePm10Mg is number && data.brakePm10Mg >= 0 &&
+             data.tirePm25Mg is number && data.tirePm25Mg >= 0 &&
+             data.tirePm10Mg is number && data.tirePm10Mg >= 0 &&
+             data.resuspendedDustPm10Mg is number && data.resuspendedDustPm10Mg >= 0 &&
+             data.totalPmMg is number && data.totalPmMg >= 0 &&
+             data.evVsIceComparisonNote is string && data.evVsIceComparisonNote.size() >= 1 && data.evVsIceComparisonNote.size() <= 600 &&
+             data.tripBrakeWearPercent is number && data.tripBrakeWearPercent >= 0 && data.tripBrakeWearPercent <= 100 &&
+             data.tripTireWearPercent is number && data.tripTireWearPercent >= 0 && data.tripTireWearPercent <= 100 &&
+             data.inspectionRequired is bool &&
+             data.safeMaintenanceAdvisory is string && data.safeMaintenanceAdvisory.size() >= 1 && data.safeMaintenanceAdvisory.size() <= 600 &&
+             data.ecoSpeedRecommendations is list && data.ecoSpeedRecommendations.size() <= 10 &&
+             (data.ecoSpeedRecommendations.size() == 0 || data.ecoSpeedRecommendations[0] is string) &&
+             data.upcomingRoadHazardWarnings is list && data.upcomingRoadHazardWarnings.size() <= 20 &&
+             (data.upcomingRoadHazardWarnings.size() == 0 || data.upcomingRoadHazardWarnings[0] is string) &&
+             data.hotspotCount is int && data.hotspotCount >= 0 && data.hotspotCount <= 100;
+    }
+
+    function isValidHazardRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             isValidId(data.tripId) &&
+             data.corridor is string && data.corridor.size() >= 1 && data.corridor.size() <= 140 &&
+             data.hotspotId is string && data.hotspotId.size() >= 1 && data.hotspotId.size() <= 64 &&
+             data.lat is number && data.lat >= -90.0 && data.lat <= 90.0 &&
+             data.lng is number && data.lng >= -180.0 && data.lng <= 180.0 &&
+             data.locationLabel is string && data.locationLabel.size() >= 1 && data.locationLabel.size() <= 160 &&
+             isValidPriority(data.riskPriority) &&
+             data.detectedDefectType is string && data.detectedDefectType.size() >= 1 && data.detectedDefectType.size() <= 160 &&
+             data.estimatedPm10SpikeMg is number && data.estimatedPm10SpikeMg >= 0 &&
+             data.recommendedAuthorityAction is string && data.recommendedAuthorityAction.size() >= 1 && data.recommendedAuthorityAction.size() <= 400 &&
+             isValidHazardStatus(data.status);
+    }
+
+    match /users/{userId}/trips/{tripId} {
+      allow get: if isOwner(userId) && isValidId(tripId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(tripId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'city', 'corridor', 'distanceKm', 'vehicleClass',
+                         'powertrain', 'estimatedMassKg', 'demoMode', 'ecoDrivingScore',
+                         'roadQualityIndex', 'filteredFalsePositivesCount', 'brakePm25Mg',
+                         'brakePm10Mg', 'tirePm25Mg', 'tirePm10Mg', 'resuspendedDustPm10Mg',
+                         'totalPmMg', 'evVsIceComparisonNote', 'tripBrakeWearPercent',
+                         'tripTireWearPercent', 'inspectionRequired', 'safeMaintenanceAdvisory',
+                         'ecoSpeedRecommendations', 'upcomingRoadHazardWarnings',
+                         'hotspotCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'city', 'corridor', 'distanceKm', 'vehicleClass',
+                         'powertrain', 'estimatedMassKg', 'demoMode', 'ecoDrivingScore',
+                         'roadQualityIndex', 'filteredFalsePositivesCount', 'brakePm25Mg',
+                         'brakePm10Mg', 'tirePm25Mg', 'tirePm10Mg', 'resuspendedDustPm10Mg',
+                         'totalPmMg', 'evVsIceComparisonNote', 'tripBrakeWearPercent',
+                         'tripTireWearPercent', 'inspectionRequired', 'safeMaintenanceAdvisory',
+                         'ecoSpeedRecommendations', 'upcomingRoadHazardWarnings',
+                         'hotspotCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTripRecord(incoming(), userId) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if false;
+
+      allow delete: if isOwner(userId) && isValidId(tripId);
+    }
+
+    match /users/{userId}/hazards/{hazardId} {
+      allow get: if isOwner(userId) && isValidId(hazardId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(hazardId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'tripId', 'corridor', 'hotspotId', 'lat', 'lng',
+                         'locationLabel', 'riskPriority', 'detectedDefectType',
+                         'estimatedPm10SpikeMg', 'recommendedAuthorityAction', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'tripId', 'corridor', 'hotspotId', 'lat', 'lng',
+                         'locationLabel', 'riskPriority', 'detectedDefectType',
+                         'estimatedPm10SpikeMg', 'recommendedAuthorityAction', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidHazardRecord(incoming(), userId) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       existsAfter(/databases/$(database)/documents/users/$(userId)/trips/$(incoming().tripId));
+
+      allow update: if isOwner(userId) &&
+                       isValidId(hazardId) &&
+                       isValidHazardRecord(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().tripId == existing().tripId &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().status != 'RESOLVED' &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(hazardId);
+    }
+  }
+}

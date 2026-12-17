@@ -1,0 +1,126 @@
+{
+  "entities": {
+    "TripRecord": {
+      "title": "TripRecord",
+      "description": "Analyzed EN2-37 vehicle trip with non-exhaust brake/tire PM emissions, wear metrics, and driver coaching.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "city": { "type": "string", "description": "City name for trip localization." },
+        "corridor": { "type": "string", "description": "Road corridor or route description." },
+        "distanceKm": { "type": "number", "description": "Total trip distance in kilometers." },
+        "vehicleClass": { "type": "string", "description": "Vehicle body class (e.g., Mid-Size SUV)." },
+        "powertrain": {
+          "type": "string",
+          "enum": ["ICE_PETROL", "ICE_DIESEL", "HYBRID", "EV"],
+          "description": "Vehicle powertrain type."
+        },
+        "estimatedMassKg": { "type": "integer", "description": "Vehicle curb plus load mass in kg." },
+        "demoMode": { "type": "boolean", "description": "Whether generated from the Jaipur benchmark preset." },
+        "ecoDrivingScore": { "type": "integer", "description": "0 to 100 braking/cornering smoothness score." },
+        "roadQualityIndex": { "type": "integer", "description": "0 to 100 asphalt smoothness score." },
+        "filteredFalsePositivesCount": { "type": "integer", "description": "Ignored 0 km/h shakes and speed-breaker events." },
+        "brakePm25Mg": { "type": "number", "description": "Brake wear PM2.5 in milligrams." },
+        "brakePm10Mg": { "type": "number", "description": "Brake wear PM10 in milligrams." },
+        "tirePm25Mg": { "type": "number", "description": "Tire wear PM2.5 in milligrams." },
+        "tirePm10Mg": { "type": "number", "description": "Tire wear PM10 in milligrams." },
+        "resuspendedDustPm10Mg": { "type": "number", "description": "Resuspended road dust PM10 in milligrams." },
+        "totalPmMg": { "type": "number", "description": "Total non-exhaust particulate emissions in milligrams." },
+        "evVsIceComparisonNote": { "type": "string", "description": "Comparison note on EV regen vs ICE brake/tire tradeoffs." },
+        "tripBrakeWearPercent": { "type": "number", "description": "Incremental brake pad wear percentage for the trip." },
+        "tripTireWearPercent": { "type": "number", "description": "Incremental tire tread wear percentage for the trip." },
+        "inspectionRequired": { "type": "boolean", "description": "Flag indicating certified service center check is advised." },
+        "safeMaintenanceAdvisory": { "type": "string", "description": "Safety-first maintenance guidance." },
+        "ecoSpeedRecommendations": { "type": "array", "description": "List of eco-driving speed coaching tips." },
+        "upcomingRoadHazardWarnings": { "type": "array", "description": "List of corridor rough-road driver warnings." },
+        "hotspotCount": { "type": "integer", "description": "Number of municipal risk tickets generated for this trip." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "city",
+        "corridor",
+        "distanceKm",
+        "vehicleClass",
+        "powertrain",
+        "estimatedMassKg",
+        "demoMode",
+        "ecoDrivingScore",
+        "roadQualityIndex",
+        "filteredFalsePositivesCount",
+        "brakePm25Mg",
+        "brakePm10Mg",
+        "tirePm25Mg",
+        "tirePm10Mg",
+        "resuspendedDustPm10Mg",
+        "totalPmMg",
+        "evVsIceComparisonNote",
+        "tripBrakeWearPercent",
+        "tripTireWearPercent",
+        "inspectionRequired",
+        "safeMaintenanceAdvisory",
+        "ecoSpeedRecommendations",
+        "upcomingRoadHazardWarnings",
+        "hotspotCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MunicipalHazardRecord": {
+      "title": "MunicipalHazardRecord",
+      "description": "Geo-tagged road defect & braking hotspot ticket for municipal risk matrix tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "tripId": { "type": "string", "description": "Parent TripRecord document ID." },
+        "corridor": { "type": "string", "description": "Corridor name from the parent trip." },
+        "hotspotId": { "type": "string", "description": "Hotspot identifier (e.g., HS-01)." },
+        "lat": { "type": "number", "description": "Latitude coordinate." },
+        "lng": { "type": "number", "description": "Longitude coordinate." },
+        "locationLabel": { "type": "string", "description": "Human-readable hotspot label." },
+        "riskPriority": {
+          "type": "string",
+          "enum": ["CRITICAL (P1)", "HIGH (P2)", "MODERATE (P3)", "LOW (P4)"],
+          "description": "4-tier municipal repair priority."
+        },
+        "detectedDefectType": { "type": "string", "description": "Detected road defect or chronic braking pattern." },
+        "estimatedPm10SpikeMg": { "type": "number", "description": "Localized PM10 spike in milligrams." },
+        "recommendedAuthorityAction": { "type": "string", "description": "Recommended municipal action and SLA." },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "DISPATCHED", "RESOLVED"],
+          "description": "Workflow resolution status."
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "tripId",
+        "corridor",
+        "hotspotId",
+        "lat",
+        "lng",
+        "locationLabel",
+        "riskPriority",
+        "detectedDefectType",
+        "estimatedPm10SpikeMg",
+        "recommendedAuthorityAction",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/TripRecord" },
+      "description": "Per-user analyzed trip telemetry reports."
+    },
+    "/users/{userId}/hazards/{hazardId}": {
+      "schema": { "$ref": "#/entities/MunicipalHazardRecord" },
+      "description": "Per-user geo-tagged municipal authority risk matrix tickets linked to trips."
+    }
+  }
+}

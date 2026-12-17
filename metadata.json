@@ -1,0 +1,6 @@
+{
+  "name": "EcoTread AI",
+  "description": "Non-exhaust brake & tire micro-particulate emission tracker and road surface inspection HUD powered by Gemini AI and Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

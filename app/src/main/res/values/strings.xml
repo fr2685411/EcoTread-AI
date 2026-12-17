@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">EcoTread AI</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="tab_drive">Drive HUD</string>
+    <string name="tab_history">Trips</string>
+    <string name="tab_matrix">Risk Matrix</string>
+    <string name="start_live_trip">Start Live Trip</string>
+    <string name="stop_analyze_trip">Stop &amp; Analyze</string>
+    <string name="run_jaipur_demo">Run Jaipur AI Demo</string>
+    <string name="safety_disclaimer">Estimates are telemetry-based. Always consult a certified service center for brake or tire safety inspections.</string>
+</resources>

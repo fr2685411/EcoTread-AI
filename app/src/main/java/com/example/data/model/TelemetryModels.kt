@@ -1,0 +1,376 @@
+package com.example.data.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class PowertrainType(
+    val apiValue: String,
+    val displayLabel: String,
+    val defaultMassKg: Int
+) {
+    ICE_PETROL("ICE_PETROL", "ICE Petrol", 1620),
+    ICE_DIESEL("ICE_DIESEL", "ICE Diesel", 1780),
+    HYBRID("HYBRID", "Hybrid", 1740),
+    EV("EV", "Electric (EV)", 1960);
+
+    companion object {
+        fun fromRaw(raw: String?): PowertrainType =
+            entries.firstOrNull { it.apiValue == raw || it.name == raw } ?: ICE_PETROL
+    }
+}
+
+enum class HazardStatus(val label: String) {
+    OPEN("Open"),
+    DISPATCHED("Dispatched"),
+    RESOLVED("Resolved");
+
+    companion object {
+        fun fromRaw(raw: String?): HazardStatus =
+            entries.firstOrNull { it.name == raw } ?: OPEN
+    }
+}
+
+data class VehicleProfile(
+    val city: String = "Jaipur, Rajasthan",
+    val corridor: String = "Live Urban Corridor",
+    val vehicleClass: String = "Mid-Size SUV",
+    val powertrain: PowertrainType = PowertrainType.ICE_PETROL,
+    val estimatedMassKg: Int = 1620,
+    val previousCumulativeBrakeWearPercent: Double = 68.5
+)
+
+data class TelemetryEvent(
+    val eventId: String,
+    val lat: Double,
+    val lng: Double,
+    val areaHint: String,
+    val speedBeforeKmh: Double,
+    val speedAfterKmh: Double,
+    val longitudinalYMs2: Double,
+    val lateralXMs2: Double,
+    val verticalZMs2: Double
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("event_id", eventId)
+        put("lat", lat)
+        put("lng", lng)
+        put("area_hint", areaHint)
+        put("speed_before_kmh", speedBeforeKmh)
+        put("speed_after_kmh", speedAfterKmh)
+        put("longitudinal_y_ms2", longitudinalYMs2)
+        put("lateral_x_ms2", lateralXMs2)
+        put("vertical_z_ms2", verticalZMs2)
+    }
+}
+
+data class TripTelemetryPayload(
+    val city: String,
+    val corridor: String,
+    val distanceKm: Double,
+    val vehicleClass: String,
+    val powertrain: PowertrainType,
+    val estimatedMassKg: Int,
+    val previousCumulativeBrakeWearPercent: Double,
+    val telemetryEvents: List<TelemetryEvent>,
+    val demoMode: Boolean
+) {
+    fun toPromptJson(): String {
+        val metadata = JSONObject().apply {
+            put("city", city)
+            put("corridor", corridor)
+            put("distance_km", distanceKm)
+            put("vehicle_class", vehicleClass)
+            put("powertrain", powertrain.apiValue)
+            put("estimated_mass_kg", estimatedMassKg)
+            put("previous_cumulative_brake_wear_percent", previousCumulativeBrakeWearPercent)
+        }
+        val eventsArray = JSONArray().apply {
+            telemetryEvents.forEach { put(it.toJsonObject()) }
+        }
+        return JSONObject().apply {
+            put("trip_metadata", metadata)
+            put("telemetry_events", eventsArray)
+        }.toString(2)
+    }
+}
+
+object JaipurDemoPreset {
+    fun create(profile: VehicleProfile = VehicleProfile()): TripTelemetryPayload =
+        TripTelemetryPayload(
+            city = "Jaipur, Rajasthan",
+            corridor = "Tonk Road to JLN Marg via Malviya Nagar",
+            distanceKm = 8.4,
+            vehicleClass = profile.vehicleClass,
+            powertrain = profile.powertrain,
+            estimatedMassKg = profile.estimatedMassKg,
+            previousCumulativeBrakeWearPercent = profile.previousCumulativeBrakeWearPercent,
+            demoMode = true,
+            telemetryEvents = listOf(
+                TelemetryEvent(
+                    eventId = "EVT-01",
+                    lat = 26.8549,
+                    lng = 75.7945,
+                    areaHint = "Durgapura Flyover Approach, Tonk Road",
+                    speedBeforeKmh = 58.0,
+                    speedAfterKmh = 14.0,
+                    longitudinalYMs2 = -4.8,
+                    lateralXMs2 = 0.6,
+                    verticalZMs2 = 6.7
+                ),
+                TelemetryEvent(
+                    eventId = "EVT-02",
+                    lat = 26.8518,
+                    lng = 75.8055,
+                    areaHint = "Malviya Nagar Sector 4 Junction",
+                    speedBeforeKmh = 42.0,
+                    speedAfterKmh = 18.0,
+                    longitudinalYMs2 = -2.1,
+                    lateralXMs2 = 2.9,
+                    verticalZMs2 = 4.5
+                ),
+                TelemetryEvent(
+                    eventId = "EVT-03",
+                    lat = 26.8682,
+                    lng = 75.8112,
+                    areaHint = "JLN Marg near World Trade Park",
+                    speedBeforeKmh = 0.0,
+                    speedAfterKmh = 0.0,
+                    longitudinalYMs2 = 1.2,
+                    lateralXMs2 = 3.4,
+                    verticalZMs2 = 5.9
+                ),
+                TelemetryEvent(
+                    eventId = "EVT-04",
+                    lat = 26.8821,
+                    lng = 75.8140,
+                    areaHint = "Gandhi Nagar Mod, JLN Marg",
+                    speedBeforeKmh = 48.0,
+                    speedAfterKmh = 8.0,
+                    longitudinalYMs2 = -4.2,
+                    lateralXMs2 = 0.4,
+                    verticalZMs2 = 1.4
+                )
+            )
+        )
+}
+
+data class TripSummary(
+    val ecoDrivingScore: Int,
+    val roadQualityIndex: Int,
+    val filteredFalsePositivesCount: Int
+)
+
+data class NonExhaustEmissionsMg(
+    val brakePm25Mg: Double,
+    val brakePm10Mg: Double,
+    val tirePm25Mg: Double,
+    val tirePm10Mg: Double,
+    val resuspendedDustPm10Mg: Double,
+    val totalPmMg: Double,
+    val evVsIceComparisonNote: String
+)
+
+data class VehicleWearAndMaintenance(
+    val tripBrakeWearPercent: Double,
+    val tripTireWearPercent: Double,
+    val inspectionRequired: Boolean,
+    val safeMaintenanceAdvisory: String
+)
+
+data class DriverCoachAndHazardAlerts(
+    val ecoSpeedRecommendations: List<String>,
+    val upcomingRoadHazardWarnings: List<String>
+)
+
+data class MunicipalRiskTicket(
+    val hotspotId: String,
+    val lat: Double,
+    val lng: Double,
+    val locationLabel: String,
+    val riskPriority: String,
+    val detectedDefectType: String,
+    val estimatedPm10SpikeMg: Double,
+    val recommendedAuthorityAction: String
+)
+
+data class En237AnalysisReport(
+    val tripSummary: TripSummary,
+    val nonExhaustEmissionsMg: NonExhaustEmissionsMg,
+    val vehicleWearAndMaintenance: VehicleWearAndMaintenance,
+    val driverCoachAndHazardAlerts: DriverCoachAndHazardAlerts,
+    val municipalAuthorityRiskMatrix: List<MunicipalRiskTicket>
+)
+
+fun parseEn237Report(rawJson: String): En237AnalysisReport {
+    val root = JSONObject(rawJson)
+
+    val summaryJson = root.getJSONObject("trip_summary")
+    val tripSummary = TripSummary(
+        ecoDrivingScore = summaryJson.optInt("eco_driving_score", 0).coerceIn(0, 100),
+        roadQualityIndex = summaryJson.optInt("road_quality_index", 0).coerceIn(0, 100),
+        filteredFalsePositivesCount = summaryJson.optInt("filtered_false_positives_count", 0).coerceAtLeast(0)
+    )
+
+    val emissionsJson = root.getJSONObject("non_exhaust_emissions_mg")
+    val emissions = NonExhaustEmissionsMg(
+        brakePm25Mg = emissionsJson.optDouble("brake_pm2_5_mg", 0.0).coerceAtLeast(0.0),
+        brakePm10Mg = emissionsJson.optDouble("brake_pm10_mg", 0.0).coerceAtLeast(0.0),
+        tirePm25Mg = emissionsJson.optDouble("tire_pm2_5_mg", 0.0).coerceAtLeast(0.0),
+        tirePm10Mg = emissionsJson.optDouble("tire_pm10_mg", 0.0).coerceAtLeast(0.0),
+        resuspendedDustPm10Mg = emissionsJson.optDouble("resuspended_dust_pm10_mg", 0.0).coerceAtLeast(0.0),
+        totalPmMg = emissionsJson.optDouble("total_pm_mg", 0.0).coerceAtLeast(0.0),
+        evVsIceComparisonNote = emissionsJson.optString("ev_vs_ice_comparison_note", "No comparison available.")
+            .ifBlank { "No comparison available." }
+            .take(580)
+    )
+
+    val wearJson = root.getJSONObject("vehicle_wear_and_maintenance")
+    val wear = VehicleWearAndMaintenance(
+        tripBrakeWearPercent = wearJson.optDouble("trip_brake_wear_percent", 0.0).coerceIn(0.0, 100.0),
+        tripTireWearPercent = wearJson.optDouble("trip_tire_wear_percent", 0.0).coerceIn(0.0, 100.0),
+        inspectionRequired = wearJson.optBoolean("inspection_required", false),
+        safeMaintenanceAdvisory = wearJson.optString(
+            "safe_maintenance_advisory",
+            "Schedule routine inspection at a certified service center."
+        ).ifBlank { "Schedule routine inspection at a certified service center." }.take(580)
+    )
+
+    val coachJson = root.getJSONObject("driver_coach_and_hazard_alerts")
+    val ecoArray = coachJson.optJSONArray("eco_speed_recommendations") ?: JSONArray()
+    val ecoTips = (0 until ecoArray.length()).mapNotNull { idx ->
+        ecoArray.optString(idx).takeIf { it.isNotBlank() }
+    }.take(10)
+
+    val hazardArray = coachJson.optJSONArray("upcoming_road_hazard_warnings") ?: JSONArray()
+    val hazardWarnings = (0 until hazardArray.length()).mapNotNull { idx ->
+        hazardArray.optString(idx).takeIf { it.isNotBlank() }
+    }.take(20)
+
+    val matrixArray = root.optJSONArray("municipal_authority_risk_matrix") ?: JSONArray()
+    val tickets = (0 until matrixArray.length()).map { idx ->
+        val item = matrixArray.getJSONObject(idx)
+        val rawPriority = item.optString("risk_priority", "LOW (P4)")
+        val normalizedPriority = when {
+            rawPriority.contains("P1") -> "CRITICAL (P1)"
+            rawPriority.contains("P2") -> "HIGH (P2)"
+            rawPriority.contains("P3") -> "MODERATE (P3)"
+            else -> "LOW (P4)"
+        }
+        MunicipalRiskTicket(
+            hotspotId = item.optString("hotspot_id", "HS-${idx + 1}").ifBlank { "HS-${idx + 1}" }.take(60),
+            lat = item.optDouble("lat", 0.0).coerceIn(-90.0, 90.0),
+            lng = item.optDouble("lng", 0.0).coerceIn(-180.0, 180.0),
+            locationLabel = item.optString("location_label", "Corridor Segment").ifBlank { "Corridor Segment" }.take(150),
+            riskPriority = normalizedPriority,
+            detectedDefectType = item.optString("detected_defect_type", "Road Surface Anomaly").ifBlank { "Road Surface Anomaly" }.take(150),
+            estimatedPm10SpikeMg = item.optDouble("estimated_pm10_spike_mg", 0.0).coerceAtLeast(0.0),
+            recommendedAuthorityAction = item.optString("recommended_authority_action", "Inspect segment").ifBlank { "Inspect segment" }.take(380)
+        )
+    }
+
+    return En237AnalysisReport(
+        tripSummary = tripSummary,
+        nonExhaustEmissionsMg = emissions,
+        vehicleWearAndMaintenance = wear,
+        driverCoachAndHazardAlerts = DriverCoachAndHazardAlerts(ecoTips, hazardWarnings),
+        municipalAuthorityRiskMatrix = tickets
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class TripRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val city: String = "",
+    val corridor: String = "",
+    val distanceKm: Double = 0.0,
+    val vehicleClass: String = "",
+    val powertrain: String = PowertrainType.ICE_PETROL.apiValue,
+    val estimatedMassKg: Long = 1620L,
+    val demoMode: Boolean = false,
+    val ecoDrivingScore: Long = 0L,
+    val roadQualityIndex: Long = 0L,
+    val filteredFalsePositivesCount: Long = 0L,
+    val brakePm25Mg: Double = 0.0,
+    val brakePm10Mg: Double = 0.0,
+    val tirePm25Mg: Double = 0.0,
+    val tirePm10Mg: Double = 0.0,
+    val resuspendedDustPm10Mg: Double = 0.0,
+    val totalPmMg: Double = 0.0,
+    val evVsIceComparisonNote: String = "",
+    val tripBrakeWearPercent: Double = 0.0,
+    val tripTireWearPercent: Double = 0.0,
+    val inspectionRequired: Boolean = false,
+    val safeMaintenanceAdvisory: String = "",
+    val ecoSpeedRecommendations: List<String> = emptyList(),
+    val upcomingRoadHazardWarnings: List<String> = emptyList(),
+    val hotspotCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toAnalysisReport(tickets: List<MunicipalHazardRecord> = emptyList()): En237AnalysisReport =
+        En237AnalysisReport(
+            tripSummary = TripSummary(
+                ecoDrivingScore = ecoDrivingScore.toInt(),
+                roadQualityIndex = roadQualityIndex.toInt(),
+                filteredFalsePositivesCount = filteredFalsePositivesCount.toInt()
+            ),
+            nonExhaustEmissionsMg = NonExhaustEmissionsMg(
+                brakePm25Mg = brakePm25Mg,
+                brakePm10Mg = brakePm10Mg,
+                tirePm25Mg = tirePm25Mg,
+                tirePm10Mg = tirePm10Mg,
+                resuspendedDustPm10Mg = resuspendedDustPm10Mg,
+                totalPmMg = totalPmMg,
+                evVsIceComparisonNote = evVsIceComparisonNote
+            ),
+            vehicleWearAndMaintenance = VehicleWearAndMaintenance(
+                tripBrakeWearPercent = tripBrakeWearPercent,
+                tripTireWearPercent = tripTireWearPercent,
+                inspectionRequired = inspectionRequired,
+                safeMaintenanceAdvisory = safeMaintenanceAdvisory
+            ),
+            driverCoachAndHazardAlerts = DriverCoachAndHazardAlerts(
+                ecoSpeedRecommendations = ecoSpeedRecommendations,
+                upcomingRoadHazardWarnings = upcomingRoadHazardWarnings
+            ),
+            municipalAuthorityRiskMatrix = tickets.map {
+                MunicipalRiskTicket(
+                    hotspotId = it.hotspotId,
+                    lat = it.lat,
+                    lng = it.lng,
+                    locationLabel = it.locationLabel,
+                    riskPriority = it.riskPriority,
+                    detectedDefectType = it.detectedDefectType,
+                    estimatedPm10SpikeMg = it.estimatedPm10SpikeMg,
+                    recommendedAuthorityAction = it.recommendedAuthorityAction
+                )
+            }
+        )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MunicipalHazardRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val tripId: String = "",
+    val corridor: String = "",
+    val hotspotId: String = "",
+    val lat: Double = 0.0,
+    val lng: Double = 0.0,
+    val locationLabel: String = "",
+    val riskPriority: String = "LOW (P4)",
+    val detectedDefectType: String = "",
+    val estimatedPm10SpikeMg: Double = 0.0,
+    val recommendedAuthorityAction: String = "",
+    val status: String = HazardStatus.OPEN.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
