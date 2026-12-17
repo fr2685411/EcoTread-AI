@@ -220,8 +220,58 @@ fun MapLayersSheet(
                 testTag = "sheet_toggle_demo_overlay"
             )
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Text(
+                text = "Map Color Legend",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LegendRow(
+                        label = "Traffic Flow",
+                        summary = "Green = Free flow · Amber = Moderate · Red = Heavy/Gridlock"
+                    )
+                    LegendRow(
+                        label = "Road Surface",
+                        summary = "Primary = Smooth · Secondary = Patched · Red = Potholes/Ghat"
+                    )
+                    LegendRow(
+                        label = "Pins & Zones",
+                        summary = "Red/Orange circles = P1/P2 defects · Amber pins = Sharp turns"
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
         }
+    }
+}
+
+@Composable
+private fun LegendRow(label: String, summary: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

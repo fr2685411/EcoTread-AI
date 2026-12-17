@@ -4,25 +4,32 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
@@ -30,6 +37,7 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Traffic
@@ -49,7 +57,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,12 +67,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.BuildConfig
@@ -82,7 +92,11 @@ import com.example.navigation.MapsKeyStatus
 import com.example.navigation.MapsSetupHelper
 import com.example.ui.AnalysisUiState
 import com.example.ui.CloudFeedState
+import com.example.ui.components.CORRIDOR_FOCUS_PRESETS
+import com.example.ui.components.CorridorPickerSheet
+import com.example.ui.components.DARK_MAP_STYLE_JSON
 import com.example.ui.components.MapLayersSheet
+import com.example.ui.components.MapsSetupSheet
 import com.example.ui.components.PriorityBadge
 import com.example.ui.components.SpatialRadarFallbackCanvas
 import com.google.android.gms.maps.CameraUpdateFactory
@@ -90,6 +104,7 @@ import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.Circle
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
@@ -114,64 +129,6 @@ private data class MapPinSelection(
     val trafficBadge: String? = null,
     val roadConditionBadge: String? = null,
     val turnBadge: String? = null
-)
-
-private data class CorridorFocusPreset(
-    val id: String,
-    val label: String,
-    val lat: Double,
-    val lng: Double,
-    val zoom: Float,
-    val trafficSummary: String,
-    val roadSummary: String
-)
-
-private val CORRIDOR_FOCUS_PRESETS = listOf(
-    CorridorFocusPreset(
-        id = "nahargarh",
-        label = "Nahargarh Hairpins",
-        lat = 26.9409,
-        lng = 75.8165,
-        zoom = 15f,
-        trafficSummary = "Moderate Hill Climb · 22 km/h",
-        roadSummary = "Steep Ghat 1:10 · 132° Hairpin Bends"
-    ),
-    CorridorFocusPreset(
-        id = "jaipur_hub",
-        label = "Jaipur Tonk / NH-48",
-        lat = 26.8780,
-        lng = 75.7985,
-        zoom = 13.5f,
-        trafficSummary = "Heavy / Gridlock · 15–21 km/h",
-        roadSummary = "Patched Asphalt + Bhankrota Blackspot"
-    ),
-    CorridorFocusPreset(
-        id = "khandala",
-        label = "Khandala Bor Ghat",
-        lat = 18.7615,
-        lng = 73.3724,
-        zoom = 14.2f,
-        trafficSummary = "Moderate Freight · 34 km/h",
-        roadSummary = "118° Reverse Bend · Wet/Mist Risk"
-    ),
-    CorridorFocusPreset(
-        id = "kalhatty",
-        label = "Kalhatty 36-Bend",
-        lat = 11.4840,
-        lng = 76.6780,
-        zoom = 14.2f,
-        trafficSummary = "Controlled Hill Flow · 19 km/h",
-        roadSummary = "Steep 1:8 Grade · 148° Hairpin #18"
-    ),
-    CorridorFocusPreset(
-        id = "nandi",
-        label = "Nandi Hills Loops",
-        lat = 13.3735,
-        lng = 77.6852,
-        zoom = 14.5f,
-        trafficSummary = "Heavy Queue · 20 km/h",
-        roadSummary = "Paved Hairpins · Fog / Speed-Breakers"
-    )
 )
 
 @Composable
@@ -200,11 +157,15 @@ fun LiveMapScreen(
         MapsSetupHelper.assessMapsApiKey(effectiveMapsKey)
     }
     val appSha1 = remember(context) { MapsSetupHelper.getSigningSha1Fingerprint(context) }
+
     var mapTilesLoaded by remember { mutableStateOf(false) }
     var mapAuthTimedOut by remember { mutableStateOf(false) }
-    var authBannerDismissed by remember { mutableStateOf(false) }
     var forceTryGoogleMap by remember { mutableStateOf(false) }
+
     var showLayersSheet by remember { mutableStateOf(false) }
+    var showCorridorSheet by remember { mutableStateOf(false) }
+    var showMapsSetupSheet by remember { mutableStateOf(false) }
+    var isInspectorExpanded by remember { mutableStateOf(false) }
 
     val renderGoogleMap = mapsKeyStatus == MapsKeyStatus.VALID_FORMAT || forceTryGoogleMap
 
@@ -287,7 +248,6 @@ fun LiveMapScreen(
         }
     }
 
-    // Initial live OSM road + sharp-turn + weather-grip scan around current center
     var initialWebScanDone by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!initialWebScanDone) {
@@ -356,23 +316,35 @@ fun LiveMapScreen(
     }
 
     val isAnalyzing = analysisState is AnalysisUiState.Analyzing
+    val activeCorridor = remember(selectedCorridorId) {
+        CORRIDOR_FOCUS_PRESETS.firstOrNull { it.id == selectedCorridorId }
+    }
     val activeSelection = selectedPin ?: MapPinSelection(
-        title = if (liveTelemetry.hasGpsFix) "Live Vehicle Position" else "Live Road & Traffic HUD (${vehicleProfile.city})",
+        title = activeCorridor?.label
+            ?: if (liveTelemetry.hasGpsFix) "Live Vehicle Position" else "${vehicleProfile.city} Live Map",
         subtitle = String.format(
             Locale.US,
-            "%.1f km/h · %.2f km · %d turns · %s",
+            "%.0f km/h · %.2f km · %s",
             liveTelemetry.speedKmh,
             liveTelemetry.distanceKm,
-            webRoadOverlay.sharpTurns.size,
             webRoadOverlay.weatherGrip.gripCondition
         ),
         lat = focusCenterLat,
         lng = focusCenterLng,
-        trafficBadge = "Live Traffic Active",
-        roadConditionBadge = webRoadOverlay.weatherGrip.gripCondition
+        trafficBadge = activeCorridor?.trafficSummary ?: if (trafficEnabled) "Live Traffic Active" else "Traffic Hidden",
+        roadConditionBadge = activeCorridor?.roadSummary ?: webRoadOverlay.weatherGrip.gripCondition
     )
 
     val demoPreset = remember(vehicleProfile) { JaipurDemoPreset.create(vehicleProfile) }
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.25f
+    val darkMapStyle = remember(isDarkTheme, mapType) {
+        if (isDarkTheme && mapType == MapType.NORMAL) {
+            runCatching { MapStyleOptions(DARK_MAP_STYLE_JSON) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val showMapDetails = isInspectorExpanded || selectedPin != null
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (renderGoogleMap) {
@@ -381,16 +353,23 @@ fun LiveMapScreen(
                     .fillMaxSize()
                     .testTag("google_live_map"),
                 cameraPositionState = cameraPositionState,
+                contentPadding = PaddingValues(
+                    top = 114.dp,
+                    bottom = if (showMapDetails) 232.dp else 138.dp,
+                    start = 8.dp,
+                    end = 8.dp
+                ),
                 properties = MapProperties(
                     isMyLocationEnabled = hasLocationPermission,
                     mapType = mapType,
+                    mapStyleOptions = darkMapStyle,
                     isTrafficEnabled = trafficEnabled,
                     isBuildingEnabled = buildingsEnabled,
                     isIndoorEnabled = indoorEnabled
                 ),
                 uiSettings = MapUiSettings(
                     myLocationButtonEnabled = false,
-                    zoomControlsEnabled = true,
+                    zoomControlsEnabled = false,
                     compassEnabled = true,
                     indoorLevelPickerEnabled = indoorEnabled,
                     tiltGesturesEnabled = true,
@@ -405,15 +384,15 @@ fun LiveMapScreen(
                 },
                 onMapClick = { latLng ->
                     selectedPin = MapPinSelection(
-                        title = "Pinned Road Coordinate",
-                        subtitle = "Tap Scan Web, Share Link, or Turn-by-Turn",
+                        title = "Pinned Road Spot",
+                        subtitle = "Tap Navigate or Scan Road to inspect",
                         lat = latLng.latitude,
                         lng = latLng.longitude,
                         roadConditionBadge = webRoadOverlay.weatherGrip.gripCondition
                     )
                 }
             ) {
-                // Web + OSM Dual-Layer Corridors: Outer Ribbon = Road Surface Condition, Inner Core = Traffic State
+                // Road Surface + Traffic Corridors
                 webRoadOverlay.segments.forEach { seg ->
                     if (seg.points.size >= 2) {
                         val polyPoints = seg.points.map { LatLng(it.lat, it.lng) }
@@ -474,7 +453,7 @@ fun LiveMapScreen(
                     }
                 }
 
-                // Sharp Turn & Hairpin Warning Markers
+                // Sharp Turn & Hairpin Markers
                 if (showSharpTurns) {
                     webRoadOverlay.sharpTurns.forEach { turn ->
                         val turnPos = LatLng(turn.lat, turn.lng)
@@ -486,7 +465,7 @@ fun LiveMapScreen(
                         Marker(
                             state = remember(turn.id, turn.lat, turn.lng) { MarkerState(position = turnPos) },
                             title = "${turn.angleDegrees}° ${turn.turnType.label}: ${turn.title}",
-                            snippet = "Safe ≤${turn.recommendedMaxSpeedKmh} km/h · ${turn.surfaceCondition.label} · ${turn.trafficLevel.label}",
+                            snippet = "Safe ≤${turn.recommendedMaxSpeedKmh} km/h · ${turn.surfaceCondition.label}",
                             icon = BitmapDescriptorFactory.defaultMarker(hue),
                             onClick = {
                                 selectedPin = MapPinSelection(
@@ -541,7 +520,7 @@ fun LiveMapScreen(
                     )
                 }
 
-                // Municipal Risk Matrix Hazards (Cloud or Local Guest)
+                // Municipal Risk Matrix Hazards
                 hazards.forEach { hazard ->
                     if (hazard.lat != 0.0 || hazard.lng != 0.0) {
                         val pos = LatLng(hazard.lat, hazard.lng)
@@ -587,7 +566,7 @@ fun LiveMapScreen(
                     }
                 }
 
-                // Deep-link target marker
+                // Deep-link Target Marker
                 if (focusedDeepLink?.lat != null && focusedDeepLink.lng != null) {
                     val linkPos = LatLng(focusedDeepLink.lat, focusedDeepLink.lng)
                     Marker(
@@ -668,147 +647,109 @@ fun LiveMapScreen(
             )
         }
 
-        // Top Floating HUD Strip & Map Controls
+        // Clean Google Maps-Style Top Search / Corridor Pill + 4 Concise Filter Chips
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 640.dp)
                 .align(Alignment.TopCenter)
-                .padding(12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val showSetupBanner = (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT || mapAuthTimedOut) && !authBannerDismissed
-            if (showSetupBanner) {
-                val headline = when {
-                    mapsKeyStatus == MapsKeyStatus.INVALID_TOKEN_FORMAT -> {
-                        val prefix = effectiveMapsKey.trim().take(4)
-                        "Google Cloud 'AIza...' Key Required (Found '$prefix...')"
-                    }
-                    mapsKeyStatus == MapsKeyStatus.MISSING_OR_PLACEHOLDER -> "Google Maps SDK Key Needed"
-                    mapAuthTimedOut -> "Google Maps Tile Authorization Delayed"
-                    else -> "Google Maps SDK Setup"
-                }
-                val guidance = when (mapsKeyStatus) {
-                    MapsKeyStatus.INVALID_TOKEN_FORMAT ->
-                        "Google Maps Android SDK requires an 'AIza...' key from Google Cloud project ${MapsSetupHelper.GOOGLE_CLOUD_PROJECT_ID}, not an 'AQ.' token. Add it under MAPS_API_KEY in AI Studio Secrets for Satellite, Street & Traffic tiles inside EcoTread."
-                    MapsKeyStatus.MISSING_OR_PLACEHOLDER ->
-                        "Add a Google Cloud 'AIza...' key with Maps SDK for Android enabled under MAPS_API_KEY in AI Studio Secrets for live Satellite & Street tiles."
-                    MapsKeyStatus.VALID_FORMAT ->
-                        "Enable 'Maps SDK for Android' in Google Cloud Console and authorize this app's SHA-1 if key restrictions are enabled."
-                }
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.96f),
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                    modifier = Modifier.fillMaxWidth()
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                shape = CircleShape,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(CircleShape)
+                            .clickable { showCorridorSheet = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("corridor_search_pill"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.WarningAmber,
-                                    contentDescription = headline,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = headline,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                            IconButton(onClick = { authBannerDismissed = true }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Dismiss Maps authorization notice",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                        }
-                        Text(
-                            text = guidance,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Explore corridors and hazards",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeCorridor?.label
+                                    ?: if (liveTelemetry.hasGpsFix) "Live GPS · ${vehicleProfile.city}"
+                                    else "Explore Corridors & Hazards",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%.0f°C · %s · %d turns",
+                                    webRoadOverlay.weatherGrip.temperatureC,
+                                    webRoadOverlay.weatherGrip.gripCondition,
+                                    webRoadOverlay.sharpTurns.size
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            onRefreshWebRoadOverlay(focusCenterLat, focusCenterLng)
+                            onStatusFeedback("Refreshing road curves, surface & weather grip...")
+                        },
+                        modifier = Modifier.testTag("scan_web_road_button")
+                    ) {
+                        if (webRoadOverlay.isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Scan road conditions",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT || mapAuthTimedOut) {
+                        IconButton(
+                            onClick = { showMapsSetupSheet = true },
+                            modifier = Modifier.testTag("open_maps_setup_button")
                         ) {
-                            TextButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString("${context.packageName} | SHA-1: $appSha1"))
-                                    onStatusFeedback("Package name and SHA-1 copied.")
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("copy_sha1_button")
-                            ) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Copy SHA-1")
-                            }
-                            TextButton(
-                                onClick = {
-                                    MapsSetupHelper.openCloudConsoleUrl(
-                                        context,
-                                        MapsSetupHelper.MAPS_SDK_LIBRARY_URL
-                                    )
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("enable_maps_sdk_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Enable Maps SDK")
-                            }
-                            TextButton(
-                                onClick = {
-                                    MapsSetupHelper.openCloudConsoleUrl(
-                                        context,
-                                        MapsSetupHelper.MAPS_CREDENTIALS_URL
-                                    )
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("get_aiza_key_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Get AIza Key")
-                            }
-                            if (mapsKeyStatus != MapsKeyStatus.VALID_FORMAT) {
-                                TextButton(
-                                    onClick = {
-                                        forceTryGoogleMap = !forceTryGoogleMap
-                                        mapAuthTimedOut = false
-                                    },
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("toggle_force_google_map")
-                                ) {
-                                    Text(if (forceTryGoogleMap) "Use Radar Fallback" else "Mount GoogleMap")
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = "Google Maps setup required",
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
             }
 
-            // Primary Layer Toggles: GPS Live · Traffic · Road Surface · Sharp Turns · Scan Web · Map Type
+            // Concise Single-Row Quick Layer Filters
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -816,46 +757,6 @@ fun LiveMapScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = hasLocationPermission && liveTelemetry.hasGpsFix,
-                    onClick = {
-                        if (!hasLocationPermission) {
-                            permissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        } else {
-                            onRefreshLiveLocation(true)
-                            selectedCorridorId = null
-                            focusCenterLat = liveTelemetry.currentLat
-                            focusCenterLng = liveTelemetry.currentLng
-                            onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
-                            scope.launch {
-                                moveCameraSafely(liveTelemetry.currentLat, liveTelemetry.currentLng, 15.5f)
-                            }
-                        }
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Filled.GpsFixed, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    label = {
-                        Text(
-                            when {
-                                !hasLocationPermission -> "Grant GPS"
-                                liveTelemetry.hasGpsFix -> String.format(Locale.US, "GPS · %.0f km/h", liveTelemetry.speedKmh)
-                                else -> "Locating..."
-                            }
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    modifier = Modifier.height(48.dp)
-                )
-
                 FilterChip(
                     selected = trafficEnabled,
                     onClick = { trafficEnabled = !trafficEnabled },
@@ -878,7 +779,7 @@ fun LiveMapScreen(
                     leadingIcon = {
                         Icon(Icons.Filled.Route, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
-                    label = { Text("Road Surface") },
+                    label = { Text("Surface") },
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                         selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
@@ -894,7 +795,7 @@ fun LiveMapScreen(
                     leadingIcon = {
                         Icon(Icons.Filled.TurnSharpRight, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
-                    label = { Text("Sharp Turns (${webRoadOverlay.sharpTurns.size})") },
+                    label = { Text("Turns (${webRoadOverlay.sharpTurns.size})") },
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                         selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer
@@ -905,157 +806,59 @@ fun LiveMapScreen(
                 )
 
                 FilterChip(
-                    selected = webRoadOverlay.isLoading,
-                    onClick = {
-                        onRefreshWebRoadOverlay(focusCenterLat, focusCenterLng)
-                        onStatusFeedback("Fetching live OSM curves, road surface & weather grip...")
-                    },
-                    leadingIcon = {
-                        if (webRoadOverlay.isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                    },
-                    label = { Text(if (webRoadOverlay.isLoading) "Scanning..." else "Scan Web") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("scan_web_road_button")
-                )
-
-                FilterChip(
-                    selected = mapType != MapType.NORMAL || showLayersSheet,
-                    onClick = { showLayersSheet = true },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    label = {
-                        Text(
-                            when (mapType) {
-                                MapType.SATELLITE -> "Satellite"
-                                MapType.HYBRID -> "Hybrid"
-                                MapType.TERRAIN -> "Terrain"
-                                else -> "Layers"
-                            }
-                        )
+                    selected = selectedCorridorId != null || showDemoOverlay,
+                    onClick = { showCorridorSheet = true },
+                    label = { Text(activeCorridor?.label ?: "Corridors") },
+                    trailingIcon = {
+                        Icon(Icons.Filled.ExpandMore, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("open_map_layers_chip")
-                )
-            }
-
-            // Secondary Strip: Web-Gathered Indian Corridor & Sharp Turn Presets + Jaipur Overlay
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CORRIDOR_FOCUS_PRESETS.forEach { preset ->
-                    FilterChip(
-                        selected = selectedCorridorId == preset.id,
-                        onClick = {
-                            selectedCorridorId = preset.id
-                            focusCenterLat = preset.lat
-                            focusCenterLng = preset.lng
-                            selectedPin = MapPinSelection(
-                                title = preset.label,
-                                subtitle = "Web Corridor & Ghat Profile",
-                                lat = preset.lat,
-                                lng = preset.lng,
-                                trafficBadge = preset.trafficSummary,
-                                roadConditionBadge = preset.roadSummary,
-                                turnBadge = if (preset.roadSummary.contains("Hairpin") || preset.roadSummary.contains("Bend")) {
-                                    "Sharp Turn Blackspot"
-                                } else null
-                            )
-                            onRefreshWebRoadOverlay(preset.lat, preset.lng)
-                            scope.launch {
-                                moveCameraSafely(preset.lat, preset.lng, preset.zoom)
-                            }
-                        },
-                        label = { Text(preset.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
-                        ),
-                        modifier = Modifier.height(48.dp)
-                    )
-                }
-
-                FilterChip(
-                    selected = showDemoOverlay,
-                    onClick = {
-                        showDemoOverlay = !showDemoOverlay
-                        if (showDemoOverlay) {
-                            val p = demoPreset.telemetryEvents.first()
-                            focusCenterLat = p.lat
-                            focusCenterLng = p.lng
-                            scope.launch {
-                                moveCameraSafely(p.lat, p.lng, 13.5f)
-                            }
-                        }
-                    },
-                    label = { Text("Jaipur Sensors") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                         selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
                     ),
-                    modifier = Modifier.height(48.dp)
-                )
-            }
-
-            // Live Web Weather Grip & Surface Telemetry Strip
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                shape = MaterialTheme.shapes.small,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-            ) {
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "%.0f°C · %s · %s · %s",
-                        webRoadOverlay.weatherGrip.temperatureC,
-                        webRoadOverlay.weatherGrip.gripCondition,
-                        webRoadOverlay.weatherGrip.visibilityLabel,
-                        webRoadOverlay.lastSyncedLabel
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("open_corridors_chip")
                 )
             }
         }
 
-        // Bottom Card + Recenter FAB + Live Tracking Control
+        // Top-Right Floating Map Type & Layers Button (Google Maps Position)
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            shape = CircleShape,
+            shadowElevation = 4.dp,
+            border = BorderStroke(
+                width = if (mapType != MapType.NORMAL) 1.5.dp else 1.dp,
+                color = if (mapType != MapType.NORMAL) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 128.dp, end = 12.dp)
+                .testTag("map_layers_fab")
+        ) {
+            IconButton(
+                onClick = { showLayersSheet = true },
+                modifier = Modifier.testTag("open_map_layers_chip")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Layers,
+                    contentDescription = "Map type and layers (${mapType.name})",
+                    tint = if (mapType != MapType.NORMAL) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        // Bottom Floating GPS Recenter FAB + Compact Collapsible Inspector Card
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.End
         ) {
-            FloatingActionButton(
-                onClick = { showLayersSheet = true },
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.testTag("map_layers_fab")
-            ) {
-                Icon(Icons.Filled.Layers, contentDescription = "Open map types and layers")
-            }
-
             FloatingActionButton(
                 onClick = {
                     if (!hasLocationPermission) {
@@ -1069,6 +872,7 @@ fun LiveMapScreen(
                         onRefreshLiveLocation(true)
                         selectedCorridorId = null
                         selectedPin = null
+                        isInspectorExpanded = false
                         focusCenterLat = liveTelemetry.currentLat
                         focusCenterLng = liveTelemetry.currentLng
                         onRefreshWebRoadOverlay(liveTelemetry.currentLat, liveTelemetry.currentLng)
@@ -1078,121 +882,251 @@ fun LiveMapScreen(
                     }
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.primary,
+                contentColor = if (hasLocationPermission && liveTelemetry.hasGpsFix) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 modifier = Modifier.testTag("recenter_map_fab")
             ) {
-                Icon(Icons.Filled.MyLocation, contentDescription = "Recenter on live GPS location")
+                Icon(
+                    imageVector = if (hasLocationPermission && liveTelemetry.hasGpsFix) {
+                        Icons.Filled.MyLocation
+                    } else {
+                        Icons.Filled.GpsFixed
+                    },
+                    contentDescription = "Recenter on live GPS location"
+                )
             }
 
             Card(
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)
                 ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = activeSelection.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = activeSelection.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = String.format(Locale.US, "Lat %.5f · Lng %.5f", activeSelection.lat, activeSelection.lng),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (!activeSelection.priorityBadge.isNullOrBlank()) {
-                            PriorityBadge(priority = activeSelection.priorityBadge)
-                        }
-                    }
-
-                    // Dual Status Badges: Traffic State + Road Condition + Sharp Turn Advisory
+                    // Compact Tappable Header Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .heightIn(min = 48.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { isInspectorExpanded = !isInspectorExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        activeSelection.trafficBadge?.let { badge ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = MaterialTheme.shapes.small
-                            ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            liveTelemetry.isRecording -> MaterialTheme.colorScheme.error
+                                            selectedPin != null -> MaterialTheme.colorScheme.tertiary
+                                            else -> MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Traffic: $badge",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    text = activeSelection.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = activeSelection.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        activeSelection.roadConditionBadge?.let { badge ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = MaterialTheme.shapes.small
+
+                        if (!activeSelection.priorityBadge.isNullOrBlank()) {
+                            PriorityBadge(priority = activeSelection.priorityBadge)
+                        }
+
+                        if (selectedPin != null) {
+                            IconButton(
+                                onClick = {
+                                    selectedPin = null
+                                    isInspectorExpanded = false
+                                },
+                                modifier = Modifier.testTag("clear_map_pin_button")
                             ) {
-                                Text(
-                                    text = "Road: $badge",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear selected pin",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                        activeSelection.turnBadge?.let { badge ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                shape = MaterialTheme.shapes.small
+                        } else {
+                            IconButton(
+                                onClick = { isInspectorExpanded = !isInspectorExpanded },
+                                modifier = Modifier.testTag("toggle_map_details_button")
                             ) {
-                                Text(
-                                    text = "Turn: $badge",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                Icon(
+                                    imageVector = if (isInspectorExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = if (isInspectorExpanded) "Hide map details" else "Show map details",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
 
-                    val httpsAppLink = AppLinks.buildAppLinkUrl(
-                        pathSegment = "map",
-                        lat = activeSelection.lat,
-                        lng = activeSelection.lng,
-                        label = activeSelection.title,
-                        hotspotId = activeSelection.hotspotId,
-                        priority = activeSelection.priorityBadge
-                    )
-                    val customUriLink = AppLinks.buildCustomDeepLinkUrl(
-                        pathSegment = "map",
-                        lat = activeSelection.lat,
-                        lng = activeSelection.lng,
-                        label = activeSelection.title,
-                        hotspotId = activeSelection.hotspotId
-                    )
+                    // Expandable Pin/Road Details + Share Links
+                    AnimatedVisibility(visible = showMapDetails) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                activeSelection.trafficBadge?.let { badge ->
+                                    MapDetailBadge(
+                                        text = badge,
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                activeSelection.roadConditionBadge?.let { badge ->
+                                    MapDetailBadge(
+                                        text = badge,
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                activeSelection.turnBadge?.let { badge ->
+                                    MapDetailBadge(
+                                        text = badge,
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
 
+                            val httpsAppLink = AppLinks.buildAppLinkUrl(
+                                pathSegment = "map",
+                                lat = activeSelection.lat,
+                                lng = activeSelection.lng,
+                                label = activeSelection.title,
+                                hotspotId = activeSelection.hotspotId,
+                                priority = activeSelection.priorityBadge
+                            )
+                            val customUriLink = AppLinks.buildCustomDeepLinkUrl(
+                                pathSegment = "map",
+                                lat = activeSelection.lat,
+                                lng = activeSelection.lng,
+                                label = activeSelection.title,
+                                hotspotId = activeSelection.hotspotId
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.4f, %.4f", activeSelection.lat, activeSelection.lng),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            AppLinks.shareAppLink(
+                                                context = context,
+                                                title = "EcoTread AI · ${activeSelection.title}",
+                                                httpsUrl = httpsAppLink,
+                                                customUrl = customUriLink
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("share_app_link_button")
+                                    ) {
+                                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Share")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(httpsAppLink))
+                                            onStatusFeedback("Location link copied.")
+                                        },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("copy_app_link_button")
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy Link", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Clean Dual Primary Controls Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Button(
+                            onClick = {
+                                if (liveTelemetry.isRecording) {
+                                    onStopAndAnalyzeTrip()
+                                } else if (hasLocationPermission) {
+                                    onStartLiveTrip(true)
+                                } else {
+                                    permissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            enabled = !isAnalyzing,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (liveTelemetry.isRecording) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .height(48.dp)
+                                .testTag("map_live_trip_button")
+                        ) {
+                            Icon(
+                                imageVector = if (liveTelemetry.isRecording) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (liveTelemetry.isRecording) "Stop & Analyze" else "Record Route",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
                         OutlinedButton(
                             onClick = {
                                 AppLinks.openExternalGoogleMaps(
@@ -1209,77 +1143,8 @@ fun LiveMapScreen(
                         ) {
                             Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Navigate")
+                            Text("Navigate", maxLines = 1)
                         }
-
-                        OutlinedButton(
-                            onClick = {
-                                AppLinks.shareAppLink(
-                                    context = context,
-                                    title = "EcoTread AI · ${activeSelection.title}",
-                                    httpsUrl = httpsAppLink,
-                                    customUrl = customUriLink
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("share_app_link_button")
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Share")
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(httpsAppLink))
-                                onStatusFeedback("App Link copied to clipboard.")
-                            },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("copy_app_link_button")
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy App Link", modifier = Modifier.size(16.dp))
-                        }
-                    }
-
-                    Button(
-                        onClick = {
-                            if (liveTelemetry.isRecording) {
-                                onStopAndAnalyzeTrip()
-                            } else if (hasLocationPermission) {
-                                onStartLiveTrip(true)
-                            } else {
-                                permissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
-                            }
-                        },
-                        enabled = !isAnalyzing,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (liveTelemetry.isRecording) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("map_live_trip_button")
-                    ) {
-                        Icon(
-                            imageVector = if (liveTelemetry.isRecording) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (liveTelemetry.isRecording) "Stop & Analyze Live Route" else "Record Live GPS Track"
-                        )
                     }
                 }
             }
@@ -1321,6 +1186,109 @@ fun LiveMapScreen(
             onToggleSharpTurns = { showSharpTurns = it },
             onToggleDemoOverlay = { showDemoOverlay = it },
             onDismiss = { showLayersSheet = false }
+        )
+    }
+
+    if (showCorridorSheet) {
+        CorridorPickerSheet(
+            selectedCorridorId = selectedCorridorId,
+            showDemoOverlay = showDemoOverlay,
+            hazards = hazards,
+            onSelectCorridor = { preset ->
+                selectedCorridorId = preset.id
+                focusCenterLat = preset.lat
+                focusCenterLng = preset.lng
+                selectedPin = MapPinSelection(
+                    title = preset.label,
+                    subtitle = "Calibrated Corridor Profile",
+                    lat = preset.lat,
+                    lng = preset.lng,
+                    trafficBadge = preset.trafficSummary,
+                    roadConditionBadge = preset.roadSummary,
+                    turnBadge = if (preset.roadSummary.contains("Hairpin") || preset.roadSummary.contains("Bend")) {
+                        "Sharp Turn Blackspot"
+                    } else null
+                )
+                onRefreshWebRoadOverlay(preset.lat, preset.lng)
+                scope.launch {
+                    moveCameraSafely(preset.lat, preset.lng, preset.zoom)
+                }
+            },
+            onToggleDemoOverlay = { enabled ->
+                showDemoOverlay = enabled
+                if (enabled) {
+                    val p = demoPreset.telemetryEvents.first()
+                    focusCenterLat = p.lat
+                    focusCenterLng = p.lng
+                    scope.launch {
+                        moveCameraSafely(p.lat, p.lng, 13.5f)
+                    }
+                }
+            },
+            onSelectHazard = { hazard ->
+                selectedCorridorId = null
+                focusCenterLat = hazard.lat
+                focusCenterLng = hazard.lng
+                selectedPin = MapPinSelection(
+                    title = hazard.locationLabel,
+                    subtitle = "${hazard.detectedDefectType} · ${hazard.jurisdictionAgency}",
+                    lat = hazard.lat,
+                    lng = hazard.lng,
+                    priorityBadge = hazard.riskPriority,
+                    hotspotId = hazard.hotspotId,
+                    roadConditionBadge = hazard.detectedDefectType
+                )
+                onRefreshWebRoadOverlay(hazard.lat, hazard.lng)
+                scope.launch {
+                    moveCameraSafely(hazard.lat, hazard.lng, 16f)
+                }
+            },
+            onDismiss = { showCorridorSheet = false }
+        )
+    }
+
+    if (showMapsSetupSheet) {
+        MapsSetupSheet(
+            mapsKeyStatus = mapsKeyStatus,
+            effectiveMapsKey = effectiveMapsKey,
+            packageName = context.packageName,
+            appSha1 = appSha1,
+            forceTryGoogleMap = forceTryGoogleMap,
+            onCopySha1 = {
+                clipboard.setText(AnnotatedString("${context.packageName} | SHA-1: $appSha1"))
+                onStatusFeedback("Package name and SHA-1 copied.")
+            },
+            onOpenSdkLibrary = {
+                MapsSetupHelper.openCloudConsoleUrl(context, MapsSetupHelper.MAPS_SDK_LIBRARY_URL)
+            },
+            onOpenCredentials = {
+                MapsSetupHelper.openCloudConsoleUrl(context, MapsSetupHelper.MAPS_CREDENTIALS_URL)
+            },
+            onToggleForceGoogleMap = {
+                forceTryGoogleMap = !forceTryGoogleMap
+                mapAuthTimedOut = false
+            },
+            onDismiss = { showMapsSetupSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun MapDetailBadge(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Surface(
+        color = containerColor,
+        shape = MaterialTheme.shapes.small
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
 }
