@@ -6,6 +6,7 @@
 > 3. Work on `main` (Local mode in Antigravity — avoid worktrees unless merging back into `main` first).
 > 4. Always commit and push to `origin/main` after a successful build/run verification.
 > 5. Whenever an APK build & verification succeeds, bump `versionCode` and `versionName` in `app/build.gradle.kts` to a distinct version, commit & push to `main`, and publish a GitHub Release (`v<versionName>`) with `EcoTread-AI-v<versionName>-debug.apk` attached.
+> 6. **Pre-release secret hygiene check:** Before every `git push` or `gh release create`, verify `git status` and scan staged/tracked files (`git grep`) to ensure no `.env`, `google-services.json`, `debug.keystore`, `*.jks`, `local.properties`, signing passwords, or raw API keys (`AIza...`, `ghp_`, `sk-`, private keys) are tracked. Remember that building a public release APK while `app/google-services.json` is present compiles Firebase client identifiers (`google_api_key`, `google_app_id`, `default_web_client_id`) into `values.xml` inside the APK — ensure Google Cloud API key restrictions (Android app package + SHA-1), Firebase App Check, and `firestore.rules` are enforced, or build without `app/google-services.json` for a keyless Guest-Mode public APK.
 
 ---
 
@@ -25,6 +26,7 @@
 - Added context-aware in-app AI Assistant ([AssistantModels.kt](app/src/main/java/com/example/data/model/AssistantModels.kt), [EcoTreadAssistantSheet.kt](app/src/main/java/com/example/ui/components/EcoTreadAssistantSheet.kt), `En237AiEngine.askAppAssistant`, `EcoTreadViewModel.sendAssistantQuery`, and TopAppBar AI Guide button in [MainActivity.kt](app/src/main/java/com/example/MainActivity.kt)) with live vehicle/wear/trip/hazard/map context, clickable in-app navigation actions, and on-device fallback guidance, plus unit tests in [En237ModelTest.kt](app/src/test/java/com/example/En237ModelTest.kt).
 - Bumped app version to `versionCode = 2`, `versionName = "1.1.0"` in [app/build.gradle.kts](app/build.gradle.kts) for distinct GitHub Release APK publishing (`v1.1.0`).
 - Verified `testDebugUnitTest` (17/17 tests passing) and `assembleDebug` locally, and verified live `osmdroid` OpenStreetMap tiles, active vehicle marker, and Drive HUD layout on physical device `RMX5250IN` (`R8W4BA9XORSK9H9X`).
+- Audited Git working tree, commit history, `app/build.gradle.kts`, and release APK resources for secret leaks; confirmed `.env`, `app/google-services.json`, `debug.keystore`, and `local.properties` are gitignored and absent from git history, and added Rule 6 (pre-release secret hygiene check) to `CONTEXT.md`.
 
 **Prior recent commits on `main`:**
 - `86ebeb8` — `docs: add CONTEXT.md for AI Studio and Antigravity relay`
