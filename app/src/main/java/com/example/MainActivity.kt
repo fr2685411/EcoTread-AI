@@ -121,6 +121,7 @@ import com.example.ui.screens.TripHistoryScreen
 import com.example.ui.theme.EcoTreadTheme
 import com.example.ui.voice.VoiceCoachCueFormatter
 import com.example.ui.voice.VoiceCoachManager
+import com.example.widget.AndroidWidgetSyncController
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -356,7 +357,8 @@ fun MainHudScaffold(
                     initialVehicleId = prefsState.selectedVehicleId,
                     initialThemeMode = prefsState.themeMode,
                     initialAccentTheme = prefsState.accentTheme,
-                    driveServiceController = AndroidDriveServiceController(app)
+                    driveServiceController = AndroidDriveServiceController(app),
+                    widgetSyncController = AndroidWidgetSyncController(app)
                 )
             }
         }

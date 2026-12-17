@@ -450,5 +450,38 @@ class En237ModelTest {
         assertEquals(75.8123, bounds.east, 0.0001)
         assertEquals(75.7623, bounds.west, 0.0001)
     }
+
+    @Test
+    fun `share card summary and widget formatters produce readable telemetry strings`() {
+        val sampleReport = TripRecord(
+            id = "sample_share",
+            ecoDrivingScore = 88L,
+            roadQualityIndex = 79L,
+            totalPmMg = 41.2
+        ).toAnalysisReport()
+        val modalData = com.example.ui.ReportModalData(
+            title = "Tonk Road Jaipur",
+            subtitle = "Jaipur, Rajasthan",
+            vehicleLabel = "Tata Nexon EV • Electric (EV) (1520 kg)",
+            distanceKm = 8.4,
+            demoMode = true,
+            report = sampleReport
+        )
+        val shareText = com.example.ui.share.EcoShareCardRenderer.buildShareSummaryText(modalData)
+        assertTrue(shareText.contains("Tonk Road Jaipur"))
+        assertTrue(shareText.contains("Eco 88/100"))
+        assertTrue(shareText.contains("41.2 mg"))
+
+        val widgetSnap = com.example.widget.EcoWidgetSnapshot(
+            vehicleLabel = "Tata Nexon EV",
+            ecoScore = 88,
+            smoothStreak = 4,
+            brakeWearPercent = 43.2,
+            tireWearPercent = 37.5,
+            savingsInr = 65
+        )
+        assertEquals("Pad 43.2% · Tire 37.5% · 4-streak", com.example.widget.EcoTreadWidgetProvider.formatWearLine(widgetSnap))
+        assertTrue(com.example.widget.EcoTreadWidgetProvider.formatSavingsLine(widgetSnap).contains("Rs 65"))
+    }
 }
 

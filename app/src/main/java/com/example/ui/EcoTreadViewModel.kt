@@ -22,6 +22,7 @@ import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.PowertrainType
 import com.example.data.model.QuickHazardPreset
+import com.example.data.model.TelemetryEvent
 import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
 import com.example.data.model.UserProfileRecord
@@ -40,6 +41,9 @@ import com.example.data.sensor.DriveServiceController
 import com.example.data.sensor.LiveTelemetryCollector
 import com.example.data.sensor.LiveTelemetryState
 import com.example.data.sensor.NoOpDriveServiceController
+import com.example.widget.EcoWidgetSnapshot
+import com.example.widget.NoOpWidgetSyncController
+import com.example.widget.WidgetSyncController
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -96,7 +100,8 @@ data class ReportModalData(
     val vehicleLabel: String,
     val distanceKm: Double,
     val demoMode: Boolean,
-    val report: En237AnalysisReport
+    val report: En237AnalysisReport,
+    val events: List<TelemetryEvent> = emptyList()
 )
 
 class EcoTreadViewModel(
@@ -113,7 +118,8 @@ class EcoTreadViewModel(
     initialThemeMode: ThemeMode = ThemeMode.DARK,
     initialAccentTheme: HudAccentTheme = HudAccentTheme.EMERALD_HUD,
     private val roadConditionRepository: LiveRoadConditionRepository = LiveRoadConditionRepository(),
-    private val driveServiceController: DriveServiceController = NoOpDriveServiceController
+    private val driveServiceController: DriveServiceController = NoOpDriveServiceController,
+    private val widgetSyncController: WidgetSyncController = NoOpWidgetSyncController
 ) : ViewModel() {
 
     private val cloudRetryTrigger = MutableStateFlow(0)
@@ -333,6 +339,24 @@ class EcoTreadViewModel(
         }
         observeDriveForegroundSync()
         observeDriveServiceCommands()
+        observeWidgetSnapshotSync()
+    }
+
+    private fun observeWidgetSnapshotSync() {
+        viewModelScope.launch {
+            combine(_vehicleProfile, cumulativeWearState, ecoSummaryState) { profile, wear, eco ->
+                EcoWidgetSnapshot(
+                    vehicleLabel = profile.vehicleClass,
+                    ecoScore = eco.currentEcoScore,
+                    smoothStreak = eco.smoothStreakCount,
+                    brakeWearPercent = wear.currentBrakeWearPercent,
+                    tireWearPercent = wear.currentTireWearPercent,
+                    savingsInr = eco.estimatedSavingsInr
+                )
+            }.collect { snapshot ->
+                widgetSyncController.updateSnapshot(snapshot)
+            }
+        }
     }
 
     private fun observeDriveForegroundSync() {
@@ -710,7 +734,8 @@ class EcoTreadViewModel(
                     vehicleLabel = "${payload.vehicleClass} • ${payload.powertrain.displayLabel} (${payload.estimatedMassKg} kg)",
                     distanceKm = payload.distanceKm,
                     demoMode = payload.demoMode,
-                    report = report
+                    report = report,
+                    events = payload.telemetryEvents
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI analysis timed out", e)

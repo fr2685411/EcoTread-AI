@@ -49,6 +49,7 @@ import com.example.R
 import com.example.data.model.MunicipalRiskTicket
 import com.example.navigation.AppLinks
 import com.example.ui.ReportModalData
+import com.example.ui.share.EcoShareCardRenderer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -154,8 +155,27 @@ fun TripReportModalSheet(
                             )
                         }
                     }
+
+                    OutlinedButton(
+                        onClick = { EcoShareCardRenderer.shareEcoImpactCard(context, data) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("share_eco_impact_card_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Share Eco-Impact Summary Card")
+                    }
                 }
             }
+
+            // 1b. Speed vs Braking & Jolt Timeline Sparkline
+            TripSparklineChart(
+                events = data.events,
+                report = report,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // 2. Interactive Non-Exhaust Particulate Donut & Breakdown
             Card(

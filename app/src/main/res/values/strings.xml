@@ -10,4 +10,5 @@
     <string name="stop_analyze_trip">Stop &amp; Analyze</string>
     <string name="run_jaipur_demo">Run Jaipur AI Demo</string>
     <string name="safety_disclaimer">Estimates are telemetry-based. Always consult a certified service center for brake or tire safety inspections.</string>
+    <string name="widget_description">Glanceable Eco-Tread score, streak, and brake/tire wear summary.</string>
 </resources>

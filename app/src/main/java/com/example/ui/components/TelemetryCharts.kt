@@ -46,11 +46,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.model.En237AnalysisReport
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.NonExhaustEmissionsMg
+import com.example.data.model.TelemetryEvent
 import com.example.data.model.TripRecord
 import com.example.data.sensor.TelemetrySamplePoint
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
@@ -730,6 +733,162 @@ fun RiskDistributionChart(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Interactive speed vs. braking/pothole intensity sparkline rendered inside [TripReportModalSheet].
+ */
+@Composable
+fun TripSparklineChart(
+    events: List<TelemetryEvent>,
+    report: En237AnalysisReport,
+    modifier: Modifier = Modifier
+) {
+    val chartPoints = remember(events, report) {
+        if (events.isNotEmpty()) {
+            events.mapIndexed { idx, evt ->
+                Triple(
+                    evt.eventId.ifBlank { "E${idx + 1}" },
+                    evt.speedBeforeKmh.toFloat().coerceAtLeast(evt.speedAfterKmh.toFloat()),
+                    max(abs(evt.longitudinalYMs2), abs(evt.verticalZMs2)).toFloat()
+                )
+            }
+        } else {
+            val tickets = report.municipalAuthorityRiskMatrix
+            if (tickets.isNotEmpty()) {
+                tickets.mapIndexed { idx, ticket ->
+                    Triple(
+                        ticket.hotspotId.ifBlank { "HS-${idx + 1}" },
+                        (report.tripSummary.ecoDrivingScore * 0.6f).coerceIn(22f, 68f),
+                        (ticket.estimatedPm10SpikeMg.toFloat() / 3.2f).coerceIn(1.5f, 8.0f)
+                    )
+                }
+            } else {
+                listOf(
+                    Triple("Start", 28f, 1.2f),
+                    Triple("Cruise", 48f, 1.5f),
+                    Triple("Stop", 12f, 3.2f)
+                )
+            }
+        }
+    }
+
+    var selectedIdx by remember(chartPoints) { mutableIntStateOf(0) }
+    val speedColor = MaterialTheme.colorScheme.primary
+    val forceColor = MaterialTheme.colorScheme.error
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val maxSpeed = remember(chartPoints) { chartPoints.maxOfOrNull { it.second }?.coerceAtLeast(40f) ?: 60f }
+    val maxForce = remember(chartPoints) { chartPoints.maxOfOrNull { it.third }?.coerceAtLeast(4f) ?: 8f }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Speed vs. Braking & Jolt Timeline",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${chartPoints.size} sample(s)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .pointerInput(chartPoints) {
+                            detectTapGestures { offset ->
+                                if (chartPoints.isNotEmpty() && size.width > 0) {
+                                    val ratio = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    val nearest = ((chartPoints.size - 1) * ratio).toInt()
+                                        .coerceIn(0, chartPoints.lastIndex)
+                                    selectedIdx = nearest
+                                }
+                            }
+                        }
+                ) {
+                    drawLine(
+                        color = gridColor.copy(alpha = 0.5f),
+                        start = Offset(0f, size.height * 0.5f),
+                        end = Offset(size.width, size.height * 0.5f),
+                        strokeWidth = 1f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                    )
+
+                    val count = chartPoints.size
+                    val barW = if (count > 1) (size.width / count.toFloat()) * 0.34f else 20.dp.toPx()
+                    val stepX = if (count > 1) size.width / (count - 1).toFloat() else size.width * 0.5f
+                    val speedPath = Path()
+
+                    chartPoints.forEachIndexed { idx, (_, speed, force) ->
+                        val x = if (count > 1) idx * stepX else size.width * 0.5f
+                        val barH = ((force / maxForce).coerceIn(0.05f, 1f)) * (size.height * 0.72f)
+                        drawRoundRect(
+                            color = forceColor.copy(alpha = if (idx == selectedIdx) 0.85f else 0.42f),
+                            topLeft = Offset((x - barW / 2f).coerceIn(0f, size.width - barW), size.height - barH),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
+                        val speedY = size.height - ((speed / maxSpeed).coerceIn(0.05f, 1f)) * (size.height * 0.85f)
+                        if (idx == 0) speedPath.moveTo(x, speedY) else speedPath.lineTo(x, speedY)
+                    }
+
+                    if (count > 1) {
+                        drawPath(
+                            path = speedPath,
+                            color = speedColor,
+                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+
+                    chartPoints.forEachIndexed { idx, (_, speed, _) ->
+                        val x = if (count > 1) idx * stepX else size.width * 0.5f
+                        val speedY = size.height - ((speed / maxSpeed).coerceIn(0.05f, 1f)) * (size.height * 0.85f)
+                        drawCircle(
+                            color = speedColor,
+                            radius = if (idx == selectedIdx) 6.dp.toPx() else 3.5.dp.toPx(),
+                            center = Offset(x, speedY)
+                        )
+                    }
+                }
+            }
+
+            val selected = chartPoints.getOrNull(selectedIdx)
+            if (selected != null) {
+                Text(
+                    text = String.format(
+                        java.util.Locale.US,
+                        "Selected [%s]: Speed ~%.0f km/h · Force/Spike %.1f m/s² (tap chart to inspect)",
+                        selected.first,
+                        selected.second,
+                        selected.third
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
