@@ -143,6 +143,7 @@ fun DriveHudScreen(
     onToggleCrashGuard: (Boolean) -> Unit = {},
     onSaveEmergencyContact: (String, String) -> Unit = { _, _ -> },
     onTriggerSos: (Boolean) -> Unit = {},
+    onOpen3DForensics: () -> Unit = {},
     analysisState: AnalysisUiState,
     serverSyncState: ServerSyncState = ServerSyncState.Syncing,
     onRetryCloudSync: () -> Unit = {},
@@ -1301,6 +1302,15 @@ fun DriveHudScreen(
                                 modifier = Modifier.height(44.dp)
                             ) {
                                 Text(if (showSosConfig) "Hide Contact" else "SOS Contact", maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = onOpen3DForensics,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .testTag("open_3d_forensics_button")
+                            ) {
+                                Text("3D Crash Lab", maxLines = 1)
                             }
                         }
 

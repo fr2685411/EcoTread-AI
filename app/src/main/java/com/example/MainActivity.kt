@@ -43,10 +43,12 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,6 +99,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.ai.En237AiEngine
 import com.example.data.firebase.TripRepository
+import com.example.data.model.AccidentScenarioPreset
 import com.example.data.model.AssistantActionId
 import com.example.data.prefs.AppPreferencesState
 import com.example.data.prefs.AppPreferencesStore
@@ -118,6 +121,7 @@ import com.example.ui.components.EcoTreadAssistantSheet
 import com.example.ui.components.TripReportModalSheet
 import com.example.ui.components.VehicleGarageSheet
 import com.example.ui.safety.CrashSosAlertDialog
+import com.example.ui.screens.Accident3DForensicScreen
 import com.example.ui.screens.DriveHudScreen
 import com.example.ui.screens.LiveMapScreen
 import com.example.ui.screens.RiskMatrixScreen
@@ -171,6 +175,13 @@ private val HUD_DESTINATIONS = listOf(
         selectedIcon = Icons.Filled.ReportProblem,
         unselectedIcon = Icons.Outlined.ReportProblem,
         testTag = "nav_risk_matrix"
+    ),
+    HudDestination(
+        route = AppLinkConstants.ROUTE_FORENSICS,
+        labelRes = R.string.tab_forensics,
+        selectedIcon = Icons.Filled.ViewInAr,
+        unselectedIcon = Icons.Outlined.ViewInAr,
+        testTag = "nav_forensics_3d"
     )
 )
 
@@ -379,6 +390,7 @@ fun MainHudScaffold(
     val ecoSummary by viewModel.ecoSummaryState.collectAsStateWithLifecycle()
     val liveRouteSafety by viewModel.liveRouteSafetyState.collectAsStateWithLifecycle()
     val activeAccidentAlert by viewModel.activeAccidentAlert.collectAsStateWithLifecycle()
+    val capturedBlackBoxTrace by viewModel.capturedBlackBoxTrace.collectAsStateWithLifecycle()
     val approachingAdvisory by viewModel.approachingHazardAdvisory.collectAsStateWithLifecycle()
     val analysisState by viewModel.analysisState.collectAsStateWithLifecycle()
     val selectedReport by viewModel.selectedReport.collectAsStateWithLifecycle()
@@ -409,6 +421,7 @@ fun MainHudScaffold(
     var localSnackbar by remember { mutableStateOf<String?>(null) }
     var focusedMapTarget by remember { mutableStateOf<AppDeepLinkTarget?>(null) }
     var initialMatrixFilter by remember { mutableStateOf<String?>(null) }
+    var initialForensicPreset by remember { mutableStateOf<AccidentScenarioPreset?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scaffoldScope = rememberCoroutineScope()
     val voiceContext = LocalContext.current
@@ -777,6 +790,14 @@ fun MainHudScaffold(
                                 onTriggerSos = { simulated ->
                                     viewModel.triggerManualSos(simulated = simulated)
                                 },
+                                onOpen3DForensics = {
+                                    initialForensicPreset = if (liveTelemetry.blackBoxHistory.size >= 8 || capturedBlackBoxTrace.size >= 8) {
+                                        AccidentScenarioPreset.LIVE_BLACK_BOX
+                                    } else {
+                                        AccidentScenarioPreset.FRONTAL_PANIC_BRAKE
+                                    }
+                                    navigateTo(AppLinkConstants.ROUTE_FORENSICS)
+                                },
                                 analysisState = analysisState,
                                 serverSyncState = serverSyncState,
                                 onRetryCloudSync = { viewModel.retryCloudSync() },
@@ -847,6 +868,18 @@ fun MainHudScaffold(
                                     viewModel.sendAssistantQuery(prompt, currentRoute)
                                 },
                                 onRetrySync = { viewModel.retryCloudSync() }
+                            )
+                        }
+                        composable(AppLinkConstants.ROUTE_FORENSICS) {
+                            Accident3DForensicScreen(
+                                liveTelemetry = liveTelemetry,
+                                blackBoxSnapshot = capturedBlackBoxTrace,
+                                vehicleProfile = vehicleProfile,
+                                initialPreset = initialForensicPreset,
+                                onAskAssistant = { prompt ->
+                                    showAssistantSheet = true
+                                    viewModel.sendAssistantQuery(prompt, currentRoute)
+                                }
                             )
                         }
                     }
@@ -970,6 +1003,14 @@ fun MainHudScaffold(
             driverName = userDisplayName,
             emergencyContactName = prefsState.emergencyContactName,
             emergencyContactPhone = prefsState.emergencyContactPhone,
+            onOpen3DForensics = {
+                initialForensicPreset = if (liveTelemetry.blackBoxHistory.size >= 8 || capturedBlackBoxTrace.size >= 8) {
+                    AccidentScenarioPreset.LIVE_BLACK_BOX
+                } else {
+                    AccidentScenarioPreset.FRONTAL_PANIC_BRAKE
+                }
+                navigateTo(AppLinkConstants.ROUTE_FORENSICS)
+            },
             onDismissOk = {
                 viewModel.dismissAccidentAlert()
                 localSnackbar = "Emergency alert cancelled."

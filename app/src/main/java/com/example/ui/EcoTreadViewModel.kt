@@ -44,6 +44,7 @@ import com.example.data.sensor.DriveServiceController
 import com.example.data.sensor.LiveTelemetryCollector
 import com.example.data.sensor.LiveTelemetryState
 import com.example.data.sensor.NoOpDriveServiceController
+import com.example.data.sensor.TelemetrySamplePoint
 import com.example.widget.EcoWidgetSnapshot
 import com.example.widget.NoOpWidgetSyncController
 import com.example.widget.WidgetSyncController
@@ -134,6 +135,9 @@ class EcoTreadViewModel(
 
     private val _activeAccidentAlert = MutableStateFlow<AccidentImpactAlert?>(null)
     val activeAccidentAlert: StateFlow<AccidentImpactAlert?> = _activeAccidentAlert.asStateFlow()
+
+    private val _capturedBlackBoxTrace = MutableStateFlow<List<TelemetrySamplePoint>>(emptyList())
+    val capturedBlackBoxTrace: StateFlow<List<TelemetrySamplePoint>> = _capturedBlackBoxTrace.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val tripsState: StateFlow<CloudFeedState<List<TripRecord>>> =
@@ -373,6 +377,9 @@ class EcoTreadViewModel(
             liveTelemetry.collect { telemetry ->
                 val magnitude = telemetry.latestImpactMagnitudeMs2 ?: return@collect
                 telemetryCollector.clearLatestImpact()
+                if (telemetry.blackBoxHistory.isNotEmpty()) {
+                    _capturedBlackBoxTrace.value = telemetry.blackBoxHistory
+                }
                 if (!crashGuardEnabled) return@collect
                 _activeAccidentAlert.value = AccidentImpactAlert(
                     alertId = "sos_${telemetry.latestImpactTimestampMs}",
@@ -395,6 +402,9 @@ class EcoTreadViewModel(
 
     fun triggerManualSos(simulated: Boolean = false) {
         val telemetry = liveTelemetry.value
+        if (telemetry.blackBoxHistory.isNotEmpty()) {
+            _capturedBlackBoxTrace.value = telemetry.blackBoxHistory
+        }
         val magnitude = if (simulated) 24.5 else 0.0
         _activeAccidentAlert.value = AccidentImpactAlert(
             alertId = "sos_${System.currentTimeMillis()}",

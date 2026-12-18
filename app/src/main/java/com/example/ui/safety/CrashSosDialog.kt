@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +46,7 @@ fun CrashSosAlertDialog(
     driverName: String,
     emergencyContactName: String,
     emergencyContactPhone: String,
+    onOpen3DForensics: (() -> Unit)? = null,
     onDismissOk: () -> Unit,
     onSosDispatchedFeedback: (String) -> Unit
 ) {
@@ -216,6 +218,19 @@ fun CrashSosAlertDialog(
             ) {
                 Text("I'm OK · Cancel")
             }
-        }
+        },
+        dismissButton = if (onOpen3DForensics != null) {
+            {
+                TextButton(
+                    onClick = {
+                        onDismissOk()
+                        onOpen3DForensics()
+                    },
+                    modifier = Modifier.testTag("sos_open_3d_replay")
+                ) {
+                    Text("3D Replay")
+                }
+            }
+        } else null
     )
 }

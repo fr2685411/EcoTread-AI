@@ -21,6 +21,7 @@ object AppLinkConstants {
     const val ROUTE_LIVE_MAP = "live_map"
     const val ROUTE_TRIPS = "trip_history"
     const val ROUTE_MATRIX = "risk_matrix"
+    const val ROUTE_FORENSICS = "crash_forensics_3d"
 
     val ALLOWED_HOSTS = setOf(DEV_HOST, SHARED_HOST)
     val ALLOWED_FILTERS = setOf("ALL", "P1", "P2", "P3", "P4")
@@ -80,6 +81,7 @@ object AppLinks {
                     AppLinkConstants.ROUTE_MATRIX
                 }
             }
+            path.startsWith("forensic") || path.startsWith("crash") -> AppLinkConstants.ROUTE_FORENSICS
             path.startsWith("hud") -> AppLinkConstants.ROUTE_HUD
             else -> AppLinkConstants.ROUTE_LIVE_MAP
         }

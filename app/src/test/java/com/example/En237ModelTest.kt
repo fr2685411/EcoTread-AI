@@ -564,5 +564,54 @@ class En237ModelTest {
         assertTrue(sosText.contains("Tata Nexon EV"))
         assertTrue(sosText.contains("Altaf"))
     }
+
+    @Test
+    fun `accident physics reconstructor detects pre-braking frontal breakaway pothole spin and broadside causes`() {
+        val frontal = com.example.data.model.AccidentPhysicsReconstructor.buildSimulation(
+            preset = com.example.data.model.AccidentScenarioPreset.FRONTAL_PANIC_BRAKE,
+            liveBlackBox = emptyList(),
+            vehicleMassKg = 1405
+        )
+        assertEquals(60, frontal.frames.size)
+        assertTrue(frontal.causeReport.brakingAttemptedBeforeImpact)
+        assertTrue(frontal.causeReport.phoneBreakawayDetected)
+        assertTrue(frontal.causeReport.primaryCause.contains("Frontal", ignoreCase = true))
+        assertTrue(frontal.causeReport.impactDirection.contains("12 O'Clock"))
+        assertTrue(frontal.frames.any { it.phoneDetached })
+
+        val craterSpin = com.example.data.model.AccidentPhysicsReconstructor.buildSimulation(
+            preset = com.example.data.model.AccidentScenarioPreset.POTHOLE_BLOWOUT_SPIN,
+            liveBlackBox = emptyList(),
+            vehicleMassKg = 1405
+        )
+        assertTrue(craterSpin.causeReport.primaryCause.contains("Pothole", ignoreCase = true))
+        assertTrue(craterSpin.causeReport.impactDirection.contains("+Z"))
+
+        val broadside = com.example.data.model.AccidentPhysicsReconstructor.buildSimulation(
+            preset = com.example.data.model.AccidentScenarioPreset.SIDE_TBONE_INTERSECTION,
+            liveBlackBox = emptyList(),
+            vehicleMassKg = 1405
+        )
+        assertTrue(broadside.causeReport.impactDirection.contains("Broadside", ignoreCase = true))
+        assertTrue(broadside.causeReport.phoneBreakawayDetected)
+
+        val liveSamples = List(12) { idx ->
+            com.example.data.sensor.TelemetrySamplePoint(
+                xMs2 = if (idx == 8) 14.2f else 0.3f,
+                yMs2 = if (idx in 5..7) -3.4f else -0.2f,
+                zMs2 = if (idx == 8) 9.8f else 0.4f,
+                timestampMs = 1000L + idx * 100L,
+                speedKmh = if (idx < 8) 52f else 10f
+            )
+        }
+        val liveReconstructed = com.example.data.model.AccidentPhysicsReconstructor.buildSimulation(
+            preset = com.example.data.model.AccidentScenarioPreset.LIVE_BLACK_BOX,
+            liveBlackBox = liveSamples,
+            vehicleMassKg = 1520
+        )
+        assertEquals(60, liveReconstructed.frames.size)
+        assertTrue(liveReconstructed.causeReport.brakingAttemptedBeforeImpact)
+        assertTrue(liveReconstructed.causeReport.peakMagnitudeMs2 >= 15.0)
+    }
 }
 

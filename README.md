@@ -24,6 +24,8 @@
   - Classifies 3-axis road anomalies into **Potholes**, **Speed Bumpers**, **Sharp Turns**, and **Traffic Optimization Spots** (stop-and-go congestion bottlenecks) and computes a **Route Safety Tier** (`Safe Route`, `Moderate Caution`, `Hazardous Route`, `Dangerous Route`) across Drive HUD, Live Map, Trip Reports, and Municipal Risk Matrix.
 - **Accident Crash Guard & Quick Emergency SOS (`CrashGuardDetector`, `CrashSosAlertDialog`):**
   - Monitors high G-force multi-axis impact spikes while driving, opens a 15-second cancelable SOS countdown with live GPS coordinates + Google Maps link, supports saved emergency contacts, and offers 1-tap `112` calling & SMS/share dispatch.
+- **3D Forensic Accident Physics Simulator (`3D Lab` / `Accident3DForensicScreen`):**
+  - Captures an 80-sample pre-impact black-box sensor buffer (`X/Y/Z` m/s² + GPS speed) and reconstructs a 360° orbitable **GTA-style 3D vehicle & in-cabin smartphone** simulation (chassis pitch/roll/yaw, tire skid trails, smartphone mount breakaway projectile path, X-Ray cabin view, 0.25x slow-mo scrubber, and root-cause forensic report export).
 - **Theme Studio & Vehicle Garage:**
   - Supports `DARK`, `AMOLED`, `LIGHT`, and `SYSTEM` display modes plus 7 HUD accent palettes (`EMERALD_HUD`, `CYAN_PULSE`, `AMBER_SPORT`, `COBALT_EV`, `VIOLET_TURBO`, `CRIMSON_GT`, `MATERIAL_YOU`) synced across devices.
   - Includes an Indian Vehicle Catalog (`IndianVehicleCatalog`) covering 2-wheelers, e-rickshaws, hatchbacks, sedans, SUVs, and EVs.

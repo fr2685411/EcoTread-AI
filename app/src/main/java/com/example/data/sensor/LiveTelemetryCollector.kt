@@ -35,7 +35,8 @@ data class TelemetrySamplePoint(
     val xMs2: Float,
     val yMs2: Float,
     val zMs2: Float,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val speedKmh: Float = 0f
 )
 
 data class LiveTelemetryState(
@@ -56,6 +57,7 @@ data class LiveTelemetryState(
     val capturedEvents: List<TelemetryEvent> = emptyList(),
     val routeTrack: List<GeoPoint> = emptyList(),
     val waveformHistory: List<TelemetrySamplePoint> = emptyList(),
+    val blackBoxHistory: List<TelemetrySamplePoint> = emptyList(),
     val sensorSourceLabel: String = "Standby",
     val peakShockZMs2: Double = 0.0,
     val peakBrakingYMs2: Double = 0.0,
@@ -217,15 +219,26 @@ class LiveTelemetryCollector(context: Context) {
                     current.capturedEvents
                 }
 
-                val updatedWave = if (appendWavePoint) {
-                    (current.waveformHistory + TelemetrySamplePoint(
+                val newSample = if (appendWavePoint) {
+                    TelemetrySamplePoint(
                         xMs2 = x.toFloat(),
                         yMs2 = y.toFloat(),
                         zMs2 = z.toFloat(),
-                        timestampMs = nowMs
-                    )).takeLast(44)
+                        timestampMs = nowMs,
+                        speedKmh = nextSpeed.toFloat()
+                    )
+                } else null
+
+                val updatedWave = if (newSample != null) {
+                    (current.waveformHistory + newSample).takeLast(44)
                 } else {
                     current.waveformHistory
+                }
+
+                val updatedBlackBox = if (newSample != null) {
+                    (current.blackBoxHistory + newSample).takeLast(80)
+                } else {
+                    current.blackBoxHistory
                 }
 
                 current.copy(
@@ -241,6 +254,7 @@ class LiveTelemetryCollector(context: Context) {
                     filteredParkedShakesCount = noiseCount,
                     capturedEvents = updatedEvents,
                     waveformHistory = updatedWave,
+                    blackBoxHistory = updatedBlackBox,
                     peakShockZMs2 = max(current.peakShockZMs2, abs(z)),
                     peakBrakingYMs2 = if (y < current.peakBrakingYMs2) y else current.peakBrakingYMs2,
                     latestImpactMagnitudeMs2 = run {
