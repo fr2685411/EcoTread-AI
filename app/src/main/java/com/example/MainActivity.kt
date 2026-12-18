@@ -871,11 +871,19 @@ fun MainHudScaffold(
                             )
                         }
                         composable(AppLinkConstants.ROUTE_FORENSICS) {
+                            val forensicCtx = androidx.compose.ui.platform.LocalContext.current
                             Accident3DForensicScreen(
                                 liveTelemetry = liveTelemetry,
                                 blackBoxSnapshot = capturedBlackBoxTrace,
                                 vehicleProfile = vehicleProfile,
                                 initialPreset = initialForensicPreset,
+                                onSetLivePreviewActive = { enabled ->
+                                    val hasLoc = androidx.core.content.ContextCompat.checkSelfPermission(
+                                        forensicCtx,
+                                        android.Manifest.permission.ACCESS_FINE_LOCATION
+                                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    viewModel.setForensicLivePreview(enabled, hasLoc)
+                                },
                                 onAskAssistant = { prompt ->
                                     showAssistantSheet = true
                                     viewModel.sendAssistantQuery(prompt, currentRoute)

@@ -48,6 +48,7 @@ data class TelemetrySamplePoint(
 data class LiveTelemetryState(
     val isRecording: Boolean = false,
     val isPaused: Boolean = false,
+    val isPreviewStreaming: Boolean = false,
     val isWalkAndStopMode: Boolean = false,
     val lateralXMs2: Double = 0.0,
     val longitudinalYMs2: Double = 0.0,
@@ -57,6 +58,7 @@ data class LiveTelemetryState(
     val gyroYawDegS: Double = 0.0,
     val imuPitchDeg: Double = 0.0,
     val imuRollDeg: Double = 0.0,
+    val imuYawDeg: Double = 0.0,
     val elevationDeltaM: Double = 0.0,
     val slopeGradePercent: Double = 0.0,
     val speedKmh: Double = 0.0,
@@ -171,6 +173,7 @@ class LiveTelemetryCollector(context: Context) {
     private var accumulatedElapsedMs = 0L
     private var lastEventCaptureMs = 0L
     private var lastWaveSampleMs = 0L
+    private var lastPreviewOrientationPushMs = 0L
     private var lastNoiseCountMs = 0L
     private var lastCrashTriggerMs = 0L
     private var previousSpeedKmh = 0.0
@@ -179,7 +182,7 @@ class LiveTelemetryCollector(context: Context) {
 
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            if (_state.value.isPaused) return
+            if (_state.value.isPaused && _state.value.isRecording) return
 
             when (event.sensor.type) {
                 Sensor.TYPE_GYROSCOPE -> {
@@ -195,6 +198,21 @@ class LiveTelemetryCollector(context: Context) {
                     latestImuYawDeg = round1(ImuPhysicsMath.radPerSecToDegPerSec(orientationAngles[0].toDouble()))
                     latestImuPitchDeg = round1(ImuPhysicsMath.radPerSecToDegPerSec(orientationAngles[1].toDouble()))
                     latestImuRollDeg = round1(ImuPhysicsMath.radPerSecToDegPerSec(orientationAngles[2].toDouble()))
+                    val now = System.currentTimeMillis()
+                    if (_state.value.isPreviewStreaming && now - lastPreviewOrientationPushMs >= 33L) {
+                        lastPreviewOrientationPushMs = now
+                        _state.update { cur ->
+                            cur.copy(
+                                imuPitchDeg = latestImuPitchDeg,
+                                imuRollDeg = latestImuRollDeg,
+                                imuYawDeg = latestImuYawDeg,
+                                gyroPitchDegS = latestGyroPitchDegS,
+                                gyroRollDegS = latestGyroRollDegS,
+                                gyroYawDegS = latestGyroYawDegS,
+                                elevationDeltaM = latestElevationDeltaM
+                            )
+                        }
+                    }
                     return
                 }
                 Sensor.TYPE_PRESSURE -> {
@@ -376,6 +394,7 @@ class LiveTelemetryCollector(context: Context) {
                     gyroYawDegS = latestGyroYawDegS,
                     imuPitchDeg = latestImuPitchDeg,
                     imuRollDeg = latestImuRollDeg,
+                    imuYawDeg = latestImuYawDeg,
                     elevationDeltaM = latestElevationDeltaM,
                     slopeGradePercent = slopePct,
                     bearingDeg = if (current.hasGpsFix) current.bearingDeg else ((latestImuYawDeg.toFloat() + 360f) % 360f),
@@ -525,6 +544,7 @@ class LiveTelemetryCollector(context: Context) {
         _state.value = LiveTelemetryState(
             isRecording = true,
             isPaused = false,
+            isPreviewStreaming = false,
             isWalkAndStopMode = walkAndStopMode,
             speedKmh = if (walkAndStopMode) 36.0 else 0.0,
             currentLat = initialLat,
@@ -536,6 +556,49 @@ class LiveTelemetryCollector(context: Context) {
         )
 
         registerActiveListeners(hasLocationPermission, walkAndStopMode)
+    }
+
+    /**
+     * Streams live hardware IMU/GPS sensors for 3D Lab hand/device positioning without starting a full trip.
+     */
+    @SuppressLint("MissingPermission")
+    fun startPreviewStreaming(hasLocationPermission: Boolean) {
+        if (_state.value.isRecording || _state.value.isPreviewStreaming) return
+        resolveDeviceSensors()
+        gravityInitialized = false
+        hasRotationMatrix = false
+        baselineAltitudeM = null
+        latestElevationDeltaM = 0.0
+
+        val suite = buildActiveSensorSuiteSummary(hasLocationPermission, walkAndStopMode = false)
+        _state.update {
+            it.copy(
+                isPreviewStreaming = true,
+                sensorSourceLabel = "3D Live ($suite)",
+                activeSensorsSummary = suite
+            )
+        }
+        registerActiveListeners(hasLocationPermission, walkAndStopMode = false)
+        if (hasLocationPermission) {
+            refreshLiveLocation(true)
+        }
+    }
+
+    /**
+     * Stops preview-only sensor listeners if no foreground trip recording is active.
+     */
+    fun stopPreviewStreaming() {
+        val current = _state.value
+        if (current.isRecording || !current.isPreviewStreaming) return
+        sensorManager.unregisterListener(sensorListener)
+        fusedLocationClient.removeLocationUpdates(locationCallback)
+        _state.update {
+            it.copy(
+                isPreviewStreaming = false,
+                sensorSourceLabel = "Standby",
+                activeSensorsSummary = "Standby"
+            )
+        }
     }
 
     fun pauseRecording() {
@@ -710,6 +773,7 @@ class LiveTelemetryCollector(context: Context) {
             it.copy(
                 isRecording = false,
                 isPaused = false,
+                isPreviewStreaming = false,
                 sensorSourceLabel = "Standby",
                 activeSensorsSummary = "Standby"
             )

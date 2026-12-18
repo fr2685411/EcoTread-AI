@@ -152,6 +152,12 @@
       terrainMesh.receiveShadow = true;
       roadGroup.add(terrainMesh);
 
+      const spatialGrid = new THREE.GridHelper(200, 100, 0x38bdf8, 0x1e3548);
+      spatialGrid.position.y = -0.01;
+      spatialGrid.material.transparent = true;
+      spatialGrid.material.opacity = 0.28;
+      scene.add(spatialGrid);
+
       // Streetlights along corridor
       const poleMat = new THREE.MeshStandardMaterial({ color: 0x455a64, metalness: 0.7, roughness: 0.3 });
       const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffecb3 });
@@ -471,6 +477,8 @@
         sun.position.set(f.vx + 12, 20, f.vz - 10);
         sun.target.position.set(f.vx, 0, f.vz);
         roadGroup.position.z = Math.floor(f.vz / 8) * 8;
+        spatialGrid.position.x = Math.floor(f.vx / 2) * 2;
+        spatialGrid.position.z = Math.floor(f.vz / 2) * 2;
 
         // Rotate wheels proportionally to speed
         const spin = (f.speed / 3.6) * 0.085;

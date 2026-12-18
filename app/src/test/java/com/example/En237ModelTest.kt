@@ -644,5 +644,48 @@ class En237ModelTest {
         )
         assertTrue(downhillKj > flatKj)
     }
+
+    @Test
+    fun `live device pose tracker drives 3d car from real orientation and hand motion without 68 kmh fallback`() {
+        val standbyBundle = com.example.data.model.AccidentPhysicsReconstructor.buildSimulation(
+            preset = com.example.data.model.AccidentScenarioPreset.LIVE_BLACK_BOX,
+            liveBlackBox = emptyList(),
+            vehicleMassKg = 1405
+        )
+        assertTrue(standbyBundle.frames.all { it.speedKmh == 0f })
+
+        val baseLive = com.example.data.sensor.LiveTelemetryState(
+            isPreviewStreaming = true,
+            imuYawDeg = 40.0,
+            imuPitchDeg = 5.0,
+            imuRollDeg = -2.0,
+            speedKmh = 0.0
+        )
+        val (s1, f1) = com.example.data.model.AccidentPhysicsReconstructor.stepLiveDevicePose(
+            prev = com.example.data.model.LiveDevicePoseState(),
+            live = baseLive,
+            dtSeconds = 0.033f
+        )
+        assertEquals(0f, f1.speedKmh, 0.01f)
+        assertEquals(0f, f1.vehicleYawDeg, 0.01f)
+
+        val movedLive = baseLive.copy(
+            imuYawDeg = 75.0,
+            imuPitchDeg = 17.0,
+            imuRollDeg = 8.0,
+            longitudinalYMs2 = 4.2,
+            lateralXMs2 = 1.5
+        )
+        val (s2, f2) = com.example.data.model.AccidentPhysicsReconstructor.stepLiveDevicePose(
+            prev = s1,
+            live = movedLive,
+            dtSeconds = 0.033f
+        )
+        assertEquals(-35f, f2.vehicleYawDeg, 0.1f)
+        assertEquals(12f, f2.vehiclePitchDeg, 0.1f)
+        assertEquals(10f, f2.vehicleRollDeg, 0.1f)
+        assertTrue(f2.speedKmh > 0f)
+        assertTrue(s2.handPosZ != 0f || s2.handPosX != 0f)
+    }
 }
 

@@ -731,6 +731,15 @@ class EcoTreadViewModel(
         telemetryCollector.startRecording(hasLocationPermission, walkAndStopMode)
     }
 
+    fun setForensicLivePreview(enabled: Boolean, hasLocationPermission: Boolean = lastHasLocationPermission) {
+        lastHasLocationPermission = hasLocationPermission
+        if (enabled) {
+            telemetryCollector.startPreviewStreaming(hasLocationPermission)
+        } else {
+            telemetryCollector.stopPreviewStreaming()
+        }
+    }
+
     fun pauseOrResumeLiveRecording(hasLocationPermission: Boolean = lastHasLocationPermission) {
         lastHasLocationPermission = hasLocationPermission
         val current = telemetryCollector.state.value

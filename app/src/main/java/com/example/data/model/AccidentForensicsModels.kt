@@ -1,14 +1,15 @@
 package com.example.data.model
 
+import com.example.data.sensor.LiveTelemetryState
 import com.example.data.sensor.TelemetrySamplePoint
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Forensic crash reconstruction presets plus real-time black-box buffer mode.
@@ -20,10 +21,10 @@ enum class AccidentScenarioPreset(
     val description: String
 ) {
     LIVE_BLACK_BOX(
-        title = "Last Black-Box Buffer",
+        title = "Live Device Position & IMU",
         shortBadge = "LIVE SENSOR",
-        roadFeatureLabel = "Live Telemetry Window",
-        description = "Reconstructs physics from the device's last recorded accelerometer & GPS frames."
+        roadFeatureLabel = "Real-Time Hand / Vehicle IMU",
+        description = "Uses the device's current position, 9-axis orientation, gyroscope & linear accel so moving your phone drives the 3D scene live."
     ),
     FRONTAL_PANIC_BRAKE(
         title = "Frontal Impact · Late Braking",
@@ -107,9 +108,186 @@ data class AccidentSimulationBundle(
     val causeReport: ForensicCauseReport
 )
 
+/**
+ * Real-time integration state for driving the 3D Lab directly from handheld or in-vehicle device movement.
+ */
+data class LiveDevicePoseState(
+    val frameCounter: Int = 0,
+    val zeroYawDeg: Float = 0f,
+    val zeroPitchDeg: Float = 0f,
+    val zeroRollDeg: Float = 0f,
+    val isZeroCalibrated: Boolean = false,
+    val originLat: Double? = null,
+    val originLng: Double? = null,
+    val gpsOffsetX: Float = 0f,
+    val gpsOffsetZ: Float = 0f,
+    val handPosX: Float = 0f,
+    val handPosZ: Float = 0f,
+    val handVelX: Float = 0f,
+    val handVelZ: Float = 0f,
+    val phoneDetached: Boolean = false,
+    val phoneOffX: Float = 0f,
+    val phoneOffY: Float = 0f,
+    val phoneOffZ: Float = 0f,
+    val phoneVelX: Float = 0f,
+    val phoneVelY: Float = 0f,
+    val phoneVelZ: Float = 0f,
+    val peakLiveMagnitudeMs2: Float = 0f
+)
+
 object AccidentPhysicsReconstructor {
 
     private const val MOUNT_BREAKAWAY_THRESHOLD_MS2 = 13.5f
+
+    fun wrapAngleDeg(deg: Float): Float {
+        var wrapped = (deg + 180f) % 360f
+        if (wrapped < 0f) wrapped += 360f
+        return wrapped - 180f
+    }
+
+    /**
+     * Advances the real-time 3D car + cabin phone pose using the phone's current IMU orientation,
+     * linear acceleration, gyroscope, and GPS displacement (zero canned 68 km/h replay).
+     */
+    fun stepLiveDevicePose(
+        prev: LiveDevicePoseState,
+        live: LiveTelemetryState,
+        dtSeconds: Float = 0.033f
+    ): Pair<LiveDevicePoseState, AccidentForensicFrame> {
+        val dt = dtSeconds.coerceIn(0.01f, 0.1f)
+        val rawYaw = live.imuYawDeg.toFloat()
+        val rawPitch = live.imuPitchDeg.toFloat()
+        val rawRoll = live.imuRollDeg.toFloat()
+
+        // Latch current phone angle as zero reference when valid IMU angles arrive
+        val zeroYaw = if (prev.isZeroCalibrated) prev.zeroYawDeg else rawYaw
+        val zeroPitch = if (prev.isZeroCalibrated) prev.zeroPitchDeg else rawPitch
+        val zeroRoll = if (prev.isZeroCalibrated) prev.zeroRollDeg else rawRoll
+        val hasOrientationSignal =
+            prev.isZeroCalibrated || abs(rawYaw) > 0.05f || abs(rawPitch) > 0.05f || abs(rawRoll) > 0.05f
+
+        val relYawDeg = -wrapAngleDeg(rawYaw - zeroYaw)
+        val relPitchDeg = wrapAngleDeg(rawPitch - zeroPitch).coerceIn(-38f, 38f)
+        val relRollDeg = wrapAngleDeg(rawRoll - zeroRoll).coerceIn(-40f, 40f)
+
+        val ax = live.lateralXMs2.toFloat()
+        val ay = live.longitudinalYMs2.toFloat()
+        val az = live.verticalZMs2.toFloat()
+        val mag = CrashGuardDetector.computeResultantMagnitude(
+            ax.toDouble(),
+            ay.toDouble(),
+            az.toDouble()
+        ).toFloat()
+        val gForce = mag / 9.81f
+
+        // Real GPS metric displacement when genuinely moving (>= 1.2 km/h) to prevent indoor static GPS wander
+        val nextOriginLat = prev.originLat ?: if (live.hasGpsFix) live.currentLat else null
+        val nextOriginLng = prev.originLng ?: if (live.hasGpsFix) live.currentLng else null
+        val (gpsX, gpsZ) = if (live.hasGpsFix && live.speedKmh >= 1.2 && nextOriginLat != null && nextOriginLng != null) {
+            val dzNorth = ((live.currentLat - nextOriginLat) * 111_320.0).toFloat()
+            val cosLat = cos(Math.toRadians(nextOriginLat)).coerceAtLeast(0.1)
+            val dxEast = ((live.currentLng - nextOriginLng) * 111_320.0 * cosLat).toFloat()
+            dxEast.coerceIn(-120f, 120f) to dzNorth.coerceIn(-120f, 120f)
+        } else {
+            prev.gpsOffsetX to prev.gpsOffsetZ
+        }
+
+        // Damped linear acceleration integration so moving/pushing mobile in hand slides the 3D car
+        val deadzoneAx = if (abs(ax) > 0.35f) ax else 0f
+        val deadzoneAy = if (abs(ay) > 0.35f) ay else 0f
+        val yawRad = relYawDeg * (PI.toFloat() / 180f)
+        val worldAx = deadzoneAx * cos(yawRad) + deadzoneAy * sin(yawRad)
+        val worldAz = -deadzoneAx * sin(yawRad) + deadzoneAy * cos(yawRad)
+
+        val damping = 0.85f
+        val vx = ((prev.handVelX + worldAx * dt * 1.4f) * damping).let { if (abs(it) < 0.02f) 0f else it.coerceIn(-12f, 12f) }
+        val vz = ((prev.handVelZ + worldAz * dt * 1.4f) * damping).let { if (abs(it) < 0.02f) 0f else it.coerceIn(-12f, 12f) }
+        val nextHandX = (prev.handPosX + vx * dt).coerceIn(-25f, 25f)
+        val nextHandZ = (prev.handPosZ + vz * dt).coerceIn(-45f, 45f)
+
+        val worldX = gpsX + nextHandX
+        val worldZ = -18f + gpsZ + nextHandZ
+
+        val handSpeedKmh = hypot(vx, vz) * 3.6f
+        val effectiveSpeedKmh = max(live.speedKmh.toFloat(), handSpeedKmh)
+
+        var detached = prev.phoneDetached
+        var pOffX = prev.phoneOffX
+        var pOffY = prev.phoneOffY
+        var pOffZ = prev.phoneOffZ
+        var pVx = prev.phoneVelX
+        var pVy = prev.phoneVelY
+        var pVz = prev.phoneVelZ
+
+        if (!detached && mag >= MOUNT_BREAKAWAY_THRESHOLD_MS2) {
+            detached = true
+            pVx = (-ax * 0.075f).coerceIn(-1.4f, 1.4f)
+            pVy = (abs(az) * 0.055f + 0.35f).coerceIn(0.15f, 1.2f)
+            pVz = (-ay * 0.09f).coerceIn(-1.2f, 1.6f)
+        }
+        if (detached) {
+            pVy -= 9.81f * dt * 0.28f
+            pOffX = (pOffX + pVx * dt).coerceIn(-0.62f, 0.62f)
+            pOffY = (pOffY + pVy * dt).coerceIn(-0.34f, 0.45f)
+            pOffZ = (pOffZ + pVz * dt).coerceIn(-0.65f, 0.85f)
+            if (pOffY <= -0.32f) {
+                pVy = -pVy * 0.25f
+                pVx *= 0.7f
+                pVz *= 0.7f
+            }
+        }
+
+        val nextIdx = prev.frameCounter + 1
+        val nextState = prev.copy(
+            frameCounter = nextIdx,
+            zeroYawDeg = zeroYaw,
+            zeroPitchDeg = zeroPitch,
+            zeroRollDeg = zeroRoll,
+            isZeroCalibrated = hasOrientationSignal,
+            originLat = nextOriginLat,
+            originLng = nextOriginLng,
+            gpsOffsetX = gpsX,
+            gpsOffsetZ = gpsZ,
+            handPosX = nextHandX,
+            handPosZ = nextHandZ,
+            handVelX = vx,
+            handVelZ = vz,
+            phoneDetached = detached,
+            phoneOffX = pOffX,
+            phoneOffY = pOffY,
+            phoneOffZ = pOffZ,
+            phoneVelX = pVx,
+            phoneVelY = pVy,
+            phoneVelZ = pVz,
+            peakLiveMagnitudeMs2 = max(prev.peakLiveMagnitudeMs2, mag)
+        )
+
+        val frame = AccidentForensicFrame(
+            index = nextIdx,
+            normalizedTime = 1f,
+            relativeSeconds = 0f,
+            xMs2 = ax,
+            yMs2 = ay,
+            zMs2 = az,
+            resultantG = gForce,
+            speedKmh = effectiveSpeedKmh,
+            vehiclePosX = worldX,
+            vehiclePosZ = worldZ,
+            vehicleYawDeg = relYawDeg,
+            vehiclePitchDeg = relPitchDeg,
+            vehicleRollDeg = relRollDeg,
+            phoneLocalX = 0.08f + pOffX,
+            phoneLocalY = 0.82f + pOffY,
+            phoneLocalZ = 0.48f + pOffZ,
+            phonePitchDeg = if (detached) (relPitchDeg * 1.4f + 22f) else (-18f + relPitchDeg * 0.85f),
+            phoneRollDeg = if (detached) (relRollDeg * 1.4f) else (relRollDeg * 0.85f),
+            phoneYawDeg = 0f,
+            phoneDetached = detached,
+            isBraking = ay <= -2.5f,
+            isImpactFrame = mag >= MOUNT_BREAKAWAY_THRESHOLD_MS2
+        )
+        return nextState to frame
+    }
 
     /**
      * Generates a synchronized 3D rigid-body reconstruction and forensic root-cause report.
@@ -121,13 +299,22 @@ object AccidentPhysicsReconstructor {
     ): AccidentSimulationBundle {
         val rawSamples = when (preset) {
             AccidentScenarioPreset.LIVE_BLACK_BOX -> {
-                if (liveBlackBox.size >= 8) {
+                if (liveBlackBox.size >= 2) {
                     normalizeSampleWindow(liveBlackBox, 60)
                 } else {
-                    synthesizeScenarioSamples(AccidentScenarioPreset.FRONTAL_PANIC_BRAKE, isFallbackLive = true)
+                    val now = System.currentTimeMillis()
+                    List(60) { i ->
+                        TelemetrySamplePoint(
+                            xMs2 = 0f,
+                            yMs2 = 0f,
+                            zMs2 = 0f,
+                            timestampMs = now + i * 85L,
+                            speedKmh = 0f
+                        )
+                    }
                 }
             }
-            else -> synthesizeScenarioSamples(preset, isFallbackLive = false)
+            else -> synthesizeScenarioSamples(preset)
         }
 
         val frameCount = rawSamples.size
@@ -265,6 +452,8 @@ object AccidentPhysicsReconstructor {
         val absPeakZ = abs(peakSample.zMs2)
 
         val (primaryCause, direction) = when {
+            preset == AccidentScenarioPreset.LIVE_BLACK_BOX && peakMag < 10.5f ->
+                "Real-Time Device Pose & Sensor Stream Active" to "Handheld / Cabin 9-Axis IMU"
             peakMag < 10.5f -> "Minor Road Oscillation / No Severe Collision" to "Nominal Vertical Axis"
             absPeakZ >= absPeakX && absPeakZ >= absPeakY && peakSample.zMs2 > 0 ->
                 "Deep Pothole / Underbody Upthrust Triggered Instability" to "Vertical Underbody Crater (+Z)"
@@ -317,11 +506,7 @@ object AccidentPhysicsReconstructor {
         }
 
         val report = ForensicCauseReport(
-            scenarioTitle = if (preset == AccidentScenarioPreset.LIVE_BLACK_BOX && liveBlackBox.size < 8) {
-                "Live Black-Box (Standby Demo Trace)"
-            } else {
-                preset.title
-            },
+            scenarioTitle = preset.title,
             primaryCause = primaryCause,
             impactDirection = direction,
             peakGForce = (peakMag / 9.81).let { (it * 100.0).roundToInt() / 100.0 },
@@ -359,8 +544,7 @@ object AccidentPhysicsReconstructor {
     }
 
     private fun synthesizeScenarioSamples(
-        preset: AccidentScenarioPreset,
-        isFallbackLive: Boolean
+        preset: AccidentScenarioPreset
     ): List<TelemetrySamplePoint> {
         val count = 60
         val now = System.currentTimeMillis()
@@ -387,21 +571,20 @@ object AccidentPhysicsReconstructor {
                     }
                 }
                 else -> {
-                    // FRONTAL_PANIC_BRAKE (also fallback preview when live black-box buffer has <8 points)
-                    val scale = if (isFallbackLive) 0.92f else 1.0f
+                    // FRONTAL_PANIC_BRAKE
                     when {
                         i < 16 -> { speed = 68f; x = 0.2f; y = -0.1f; z = 0.4f }
                         i in 16..27 -> {
                             speed = 68f - (i - 16) * 1.9f
                             x = 0.5f
-                            y = -4.8f * scale
+                            y = -4.8f
                             z = 1.4f
                         }
                         i in 28..32 -> {
                             speed = max(8f, 44f - (i - 28) * 9.5f)
                             x = 1.9f
-                            y = -18.6f * scale
-                            z = 9.4f * scale
+                            y = -18.6f
+                            z = 9.4f
                         }
                         else -> { speed = 0f; x = 0.3f; y = -0.4f; z = 0.3f }
                     }

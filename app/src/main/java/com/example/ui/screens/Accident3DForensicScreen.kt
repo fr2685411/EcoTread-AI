@@ -80,11 +80,14 @@ import com.example.data.model.AccidentForensicFrame
 import com.example.data.model.AccidentPhysicsReconstructor
 import com.example.data.model.AccidentScenarioPreset
 import com.example.data.model.CameraPreset3D
+import com.example.data.model.LiveDevicePoseState
 import com.example.data.model.VehicleProfile
 import com.example.data.sensor.LiveTelemetryState
 import com.example.data.sensor.TelemetrySamplePoint
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.util.Locale
+import kotlin.math.max
 
 private const val LOCAL_FORENSIC_HOST = "ecotread.local"
 private const val LOCAL_FORENSIC_SCENE_URL = "https://$LOCAL_FORENSIC_HOST/assets/forensics_3d/scene.html"
@@ -153,16 +156,56 @@ fun Accident3DForensicScreen(
     blackBoxSnapshot: List<TelemetrySamplePoint>,
     vehicleProfile: VehicleProfile,
     initialPreset: AccidentScenarioPreset? = null,
+    onSetLivePreviewActive: (Boolean) -> Unit = {},
     onAskAssistant: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedPreset by remember {
         mutableStateOf(initialPreset ?: AccidentScenarioPreset.FRONTAL_PANIC_BRAKE)
     }
+    val isLiveMode = selectedPreset == AccidentScenarioPreset.LIVE_BLACK_BOX
 
     LaunchedEffect(initialPreset) {
         if (initialPreset != null) {
             selectedPreset = initialPreset
+        }
+    }
+
+    LaunchedEffect(isLiveMode) {
+        onSetLivePreviewActive(isLiveMode)
+    }
+
+    val latestLiveTelemetry by androidx.compose.runtime.rememberUpdatedState(liveTelemetry)
+
+    var livePoseState by remember(isLiveMode) {
+        mutableStateOf(
+            LiveDevicePoseState(
+                zeroYawDeg = latestLiveTelemetry.imuYawDeg.toFloat(),
+                zeroPitchDeg = latestLiveTelemetry.imuPitchDeg.toFloat(),
+                zeroRollDeg = latestLiveTelemetry.imuRollDeg.toFloat(),
+                isZeroCalibrated = false,
+                originLat = if (latestLiveTelemetry.hasGpsFix) latestLiveTelemetry.currentLat else null,
+                originLng = if (latestLiveTelemetry.hasGpsFix) latestLiveTelemetry.currentLng else null
+            )
+        )
+    }
+    var liveCurrentFrame by remember(isLiveMode) {
+        mutableStateOf(
+            AccidentPhysicsReconstructor.stepLiveDevicePose(livePoseState, latestLiveTelemetry, 0.033f).second
+        )
+    }
+
+    LaunchedEffect(isLiveMode) {
+        if (!isLiveMode) return@LaunchedEffect
+        while (isActive) {
+            delay(33L)
+            val (nextState, nextFrame) = AccidentPhysicsReconstructor.stepLiveDevicePose(
+                prev = livePoseState,
+                live = latestLiveTelemetry,
+                dtSeconds = 0.033f
+            )
+            livePoseState = nextState
+            liveCurrentFrame = nextFrame
         }
     }
 
@@ -189,9 +232,10 @@ fun Accident3DForensicScreen(
     var webPageReady by remember { mutableStateOf(false) }
 
     val frames = simulation.frames
-    val currentFrame = frames.getOrElse(currentFrameIdx.coerceIn(0, frames.lastIndex)) {
+    val playbackFrame = frames.getOrElse(currentFrameIdx.coerceIn(0, frames.lastIndex)) {
         frames.first()
     }
+    val currentFrame = if (isLiveMode) liveCurrentFrame else playbackFrame
     val peakFrame = frames.getOrElse(simulation.causeReport.peakImpactIndex.coerceIn(0, frames.lastIndex)) {
         frames.first()
     }
@@ -200,6 +244,7 @@ fun Accident3DForensicScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            onSetLivePreviewActive(false)
             webViewRef?.apply {
                 onPause()
                 destroy()
@@ -208,7 +253,7 @@ fun Accident3DForensicScreen(
         }
     }
 
-    LaunchedEffect(webPageReady, selectedPreset, peakFrame.vehiclePosX, peakFrame.vehiclePosZ) {
+    LaunchedEffect(webPageReady, selectedPreset, isLiveMode, peakFrame.vehiclePosX, peakFrame.vehiclePosZ) {
         if (!webPageReady) return@LaunchedEffect
         val js = String.format(
             Locale.US,
@@ -230,7 +275,8 @@ fun Accident3DForensicScreen(
         webViewRef?.evaluateJavascript(frameToJsCall(currentFrame), null)
     }
 
-    LaunchedEffect(isPlaying, slowMotion, simulation) {
+    LaunchedEffect(isPlaying, slowMotion, simulation, isLiveMode) {
+        if (isLiveMode) return@LaunchedEffect
         while (isPlaying && frames.isNotEmpty()) {
             delay(if (slowMotion) 90L else 36L)
             currentFrameIdx = (currentFrameIdx + 1) % frames.size
@@ -442,15 +488,24 @@ fun Accident3DForensicScreen(
                                     shape = MaterialTheme.shapes.small
                                 ) {
                                     Text(
-                                        text = String.format(
-                                            Locale.US,
-                                            "t %+.2fs · F%02d/%02d",
-                                            currentFrame.relativeSeconds,
-                                            currentFrame.index + 1,
-                                            frames.size
-                                        ),
+                                        text = if (isLiveMode) {
+                                            String.format(
+                                                Locale.US,
+                                                "LIVE · P:%+.0f° R:%+.0f°",
+                                                currentFrame.vehiclePitchDeg,
+                                                currentFrame.vehicleRollDeg
+                                            )
+                                        } else {
+                                            String.format(
+                                                Locale.US,
+                                                "t %+.2fs · F%02d/%02d",
+                                                currentFrame.relativeSeconds,
+                                                currentFrame.index + 1,
+                                                frames.size
+                                            )
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFE0F2FE),
+                                        color = if (isLiveMode) Color(0xFF7FFFD4) else Color(0xFFE0F2FE),
                                         maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                     )
@@ -523,65 +578,124 @@ fun Accident3DForensicScreen(
                             }
                         }
 
-                        // Scrubber + Play/Pause/SlowMo Controls
+                        // Live Hand-Control Bar OR Replay Scrubber Controls
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Slider(
-                                value = currentFrameIdx.toFloat(),
-                                onValueChange = {
-                                    isPlaying = false
-                                    currentFrameIdx = it.toInt().coerceIn(0, (frames.size - 1).coerceAtLeast(0))
-                                },
-                                valueRange = 0f..(frames.size - 1).coerceAtLeast(1).toFloat(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    IconButton(
-                                        onClick = { isPlaying = !isPlaying },
-                                        modifier = Modifier.testTag("forensic_play_pause_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            contentDescription = if (isPlaying) "Pause" else "Play"
+                            if (isLiveMode) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Live Hand & Vehicle Control (${liveTelemetry.activeSensorsSummary})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "Yaw %.0f° · Pitch %+.0f° · Roll %+.0f° · ΔAlt %+.1fm",
+                                                currentFrame.vehicleYawDeg,
+                                                currentFrame.vehiclePitchDeg,
+                                                currentFrame.vehicleRollDeg,
+                                                liveTelemetry.elevationDeltaM
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    IconButton(
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    FilledTonalButton(
                                         onClick = {
-                                            currentFrameIdx = 0
-                                            isPlaying = true
-                                        }
+                                            val cur = latestLiveTelemetry
+                                            livePoseState = LiveDevicePoseState(
+                                                zeroYawDeg = cur.imuYawDeg.toFloat(),
+                                                zeroPitchDeg = cur.imuPitchDeg.toFloat(),
+                                                zeroRollDeg = cur.imuRollDeg.toFloat(),
+                                                isZeroCalibrated = true,
+                                                originLat = if (cur.hasGpsFix) cur.currentLat else null,
+                                                originLng = if (cur.hasGpsFix) cur.currentLng else null
+                                            )
+                                            liveCurrentFrame = AccidentPhysicsReconstructor.stepLiveDevicePose(
+                                                livePoseState,
+                                                cur,
+                                                0.033f
+                                            ).second
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(38.dp)
                                     ) {
-                                        Icon(Icons.Filled.Replay, contentDescription = "Replay simulation")
+                                        Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Recenter Pose", maxLines = 1)
                                     }
                                 }
+                            } else {
+                                Slider(
+                                    value = currentFrameIdx.toFloat(),
+                                    onValueChange = {
+                                        isPlaying = false
+                                        currentFrameIdx = it.toInt().coerceIn(0, (frames.size - 1).coerceAtLeast(0))
+                                    },
+                                    valueRange = 0f..(frames.size - 1).coerceAtLeast(1).toFloat(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        IconButton(
+                                            onClick = { isPlaying = !isPlaying },
+                                            modifier = Modifier.testTag("forensic_play_pause_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                contentDescription = if (isPlaying) "Pause" else "Play"
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                currentFrameIdx = 0
+                                                isPlaying = true
+                                            }
+                                        ) {
+                                            Icon(Icons.Filled.Replay, contentDescription = "Replay simulation")
+                                        }
+                                    }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = slowMotion,
-                                        onClick = { slowMotion = !slowMotion },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.SlowMotionVideo, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        label = { Text(if (slowMotion) "0.25x Slow-Mo" else "1x Speed") }
-                                    )
-                                    OutlinedButton(
-                                        onClick = {
-                                            isPlaying = false
-                                            currentFrameIdx = simulation.causeReport.peakImpactIndex
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(36.dp)
-                                    ) {
-                                        Text("Jump to Peak", maxLines = 1)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = slowMotion,
+                                            onClick = { slowMotion = !slowMotion },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.SlowMotionVideo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            },
+                                            label = { Text(if (slowMotion) "0.25x Slow-Mo" else "1x Speed") }
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                isPlaying = false
+                                                currentFrameIdx = simulation.causeReport.peakImpactIndex
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(36.dp)
+                                        ) {
+                                            Text("Jump to Peak", maxLines = 1)
+                                        }
                                     }
                                 }
                             }
@@ -619,7 +733,7 @@ fun Accident3DForensicScreen(
                                     tint = MaterialTheme.colorScheme.error
                                 )
                                 Text(
-                                    text = "Forensic Cause Reconstruction",
+                                    text = if (isLiveMode) "Live Hand / Vehicle Sensor Feed" else "Forensic Cause Reconstruction",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -628,8 +742,13 @@ fun Accident3DForensicScreen(
                                 color = MaterialTheme.colorScheme.errorContainer,
                                 shape = MaterialTheme.shapes.small
                             ) {
+                                val displayedPeakG = if (isLiveMode) {
+                                    max(livePoseState.peakLiveMagnitudeMs2 / 9.81f, currentFrame.resultantG)
+                                } else {
+                                    cause.peakGForce.toFloat()
+                                }
                                 Text(
-                                    text = String.format(Locale.US, "Peak %.2f G", cause.peakGForce),
+                                    text = String.format(Locale.US, "Peak %.2f G", displayedPeakG),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
@@ -639,7 +758,11 @@ fun Accident3DForensicScreen(
                         }
 
                         Text(
-                            text = cause.primaryCause,
+                            text = if (isLiveMode) {
+                                "Tilt, twist, or move your phone in hand to rotate/drive the 3D car & cabin phone in real time (zero preset playback)."
+                            } else {
+                                cause.primaryCause
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -649,19 +772,37 @@ fun Accident3DForensicScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            ForensicBadgePill(cause.impactDirection)
-                            ForensicBadgePill(
-                                String.format(Locale.US, "%.0f→%.0f km/h", cause.preImpactSpeedKmh, cause.postImpactSpeedKmh)
-                            )
-                            ForensicBadgePill(
-                                String.format(Locale.US, "Energy %.1f kJ", cause.estimatedImpactEnergyKj)
-                            )
-                            ForensicBadgePill(
-                                if (cause.brakingAttemptedBeforeImpact) "Pre-Brake: YES" else "Pre-Brake: NONE"
-                            )
-                            ForensicBadgePill(
-                                if (cause.phoneBreakawayDetected) "Phone Ejected" else "Mount Held"
-                            )
+                            if (isLiveMode) {
+                                ForensicBadgePill(
+                                    String.format(Locale.US, "Speed %.1f km/h", currentFrame.speedKmh)
+                                )
+                                ForensicBadgePill(
+                                    String.format(Locale.US, "Yaw %.0f°", currentFrame.vehicleYawDeg)
+                                )
+                                ForensicBadgePill(
+                                    String.format(Locale.US, "Pitch %+.0f°", currentFrame.vehiclePitchDeg)
+                                )
+                                ForensicBadgePill(
+                                    String.format(Locale.US, "Roll %+.0f°", currentFrame.vehicleRollDeg)
+                                )
+                                ForensicBadgePill(
+                                    if (currentFrame.phoneDetached) "Mount Breakaway!" else "Mount Locked"
+                                )
+                            } else {
+                                ForensicBadgePill(cause.impactDirection)
+                                ForensicBadgePill(
+                                    String.format(Locale.US, "%.0f→%.0f km/h", cause.preImpactSpeedKmh, cause.postImpactSpeedKmh)
+                                )
+                                ForensicBadgePill(
+                                    String.format(Locale.US, "Energy %.1f kJ", cause.estimatedImpactEnergyKj)
+                                )
+                                ForensicBadgePill(
+                                    if (cause.brakingAttemptedBeforeImpact) "Pre-Brake: YES" else "Pre-Brake: NONE"
+                                )
+                                ForensicBadgePill(
+                                    if (cause.phoneBreakawayDetected) "Phone Ejected" else "Mount Held"
+                                )
+                            }
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
