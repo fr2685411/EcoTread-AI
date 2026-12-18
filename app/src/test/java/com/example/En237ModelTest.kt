@@ -687,5 +687,46 @@ class En237ModelTest {
         assertTrue(f2.speedKmh > 0f)
         assertTrue(s2.handPosZ != 0f || s2.handPosX != 0f)
     }
+
+    @Test
+    fun `free drive physics accelerates steers brakes and triggers circuit hazard shock`() {
+        var st = com.example.data.model.FreeDriveState()
+        var frame = com.example.data.model.AccidentPhysicsReconstructor.stepFreeDrive(
+            st,
+            com.example.data.model.FreeDriveControlInput(),
+            0.033f
+        ).second
+        assertEquals(0f, frame.speedKmh, 0.01f)
+
+        // Accelerate and steer left
+        repeat(20) {
+            val step = com.example.data.model.AccidentPhysicsReconstructor.stepFreeDrive(
+                st,
+                com.example.data.model.FreeDriveControlInput(throttle = 1f, steerInput = -1f),
+                0.05f
+            )
+            st = step.first
+            frame = step.second
+        }
+        assertTrue(frame.speedKmh > 15f)
+        assertTrue(frame.vehicleYawDeg > 5f)
+        assertTrue(frame.vehiclePosZ > -18f)
+
+        // Drive directly over crater at (-0.9, 25.4) at high speed -> Z upthrust + phone breakaway
+        val highSpeedAtCrater = com.example.data.model.FreeDriveState(
+            posX = -0.9f,
+            posZ = 24.5f,
+            yawDeg = 0f,
+            speedMs = 15f
+        )
+        val (craterState, craterFrame) = com.example.data.model.AccidentPhysicsReconstructor.stepFreeDrive(
+            highSpeedAtCrater,
+            com.example.data.model.FreeDriveControlInput(throttle = 1f),
+            0.05f
+        )
+        assertTrue(craterFrame.zMs2 >= 12f)
+        assertTrue(craterFrame.isImpactFrame)
+        assertTrue(craterState.phoneDetached)
+    }
 }
 

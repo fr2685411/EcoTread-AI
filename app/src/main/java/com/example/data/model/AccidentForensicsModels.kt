@@ -26,6 +26,12 @@ enum class AccidentScenarioPreset(
         roadFeatureLabel = "Real-Time Hand / Vehicle IMU",
         description = "Uses the device's current position, 9-axis orientation, gyroscope & linear accel so moving your phone drives the 3D scene live."
     ),
+    FREE_DRIVE(
+        title = "Free Test Drive · Speed & Steer",
+        shortBadge = "FREE DRIVE",
+        roadFeatureLabel = "EcoTread 3D Test Circuit",
+        description = "Drive freely around the 3D test city with interactive gas, brake, reverse & steering controls over speed bumps and craters."
+    ),
     FRONTAL_PANIC_BRAKE(
         title = "Frontal Impact · Late Braking",
         shortBadge = "FRONTAL 12H",
@@ -133,6 +139,32 @@ data class LiveDevicePoseState(
     val phoneVelY: Float = 0f,
     val phoneVelZ: Float = 0f,
     val peakLiveMagnitudeMs2: Float = 0f
+)
+
+data class FreeDriveControlInput(
+    val throttle: Float = 0f,
+    val brake: Float = 0f,
+    val reverse: Float = 0f,
+    val steerInput: Float = 0f,
+    val targetCruiseKmh: Float? = null
+)
+
+data class FreeDriveState(
+    val frameCounter: Int = 0,
+    val posX: Float = 0f,
+    val posZ: Float = -18f,
+    val yawDeg: Float = 0f,
+    val speedMs: Float = 0f,
+    val smoothedSteer: Float = 0f,
+    val phoneDetached: Boolean = false,
+    val phoneOffX: Float = 0f,
+    val phoneOffY: Float = 0f,
+    val phoneOffZ: Float = 0f,
+    val phoneVelX: Float = 0f,
+    val phoneVelY: Float = 0f,
+    val phoneVelZ: Float = 0f,
+    val peakGForce: Float = 0f,
+    val hazardAlertLabel: String = "Open Test Circuit"
 )
 
 object AccidentPhysicsReconstructor {
@@ -290,6 +322,181 @@ object AccidentPhysicsReconstructor {
     }
 
     /**
+     * Steps bicycle + rigid-body vehicle physics for the interactive Free Test Drive mode.
+     * steerInput: -1 = Steer Left, 0 = Straight, +1 = Steer Right.
+     */
+    fun stepFreeDrive(
+        prev: FreeDriveState,
+        input: FreeDriveControlInput,
+        dtSeconds: Float = 0.033f
+    ): Pair<FreeDriveState, AccidentForensicFrame> {
+        val dt = dtSeconds.coerceIn(0.01f, 0.08f)
+        val throttle = input.throttle.coerceIn(0f, 1f)
+        val brake = input.brake.coerceIn(0f, 1f)
+        val reverse = input.reverse.coerceIn(0f, 1f)
+        val targetSteer = input.steerInput.coerceIn(-1f, 1f)
+        val smoothSteer = prev.smoothedSteer + (targetSteer - prev.smoothedSteer) * (dt * 10f).coerceAtMost(1f)
+
+        var longAccel = 0f
+        var speed = prev.speedMs
+        when {
+            brake > 0.05f -> {
+                val sign = if (speed >= 0f) 1f else -1f
+                val decel = brake * 12.2f
+                val nextAbs = max(0f, abs(speed) - decel * dt)
+                longAccel = if (abs(speed) > 0.25f) -sign * decel else 0f
+                speed = sign * nextAbs
+            }
+            throttle > 0.05f -> {
+                longAccel = throttle * 6.8f
+                speed = (speed + longAccel * dt).coerceIn(-12f, 34f)
+            }
+            reverse > 0.05f -> {
+                longAccel = -reverse * 4.8f
+                speed = (speed + longAccel * dt).coerceIn(-11f, 34f)
+            }
+            input.targetCruiseKmh != null -> {
+                val targetMs = (input.targetCruiseKmh / 3.6f).coerceIn(0f, 33.4f)
+                val diff = targetMs - speed
+                val accelCmd = (diff * 2.2f).coerceIn(-8.5f, 5.8f)
+                longAccel = if (abs(diff) < 0.08f) 0f else accelCmd
+                speed = (speed + accelCmd * dt).coerceIn(-11f, 34f)
+                if (targetMs == 0f && abs(speed) < 0.2f) {
+                    speed = 0f
+                    longAccel = 0f
+                }
+            }
+            else -> {
+                val drag = 1.45f
+                if (abs(speed) > 0.05f) {
+                    val sign = if (speed > 0f) 1f else -1f
+                    longAccel = -sign * drag * 0.45f
+                    speed = sign * max(0f, abs(speed) - drag * dt)
+                } else {
+                    speed = 0f
+                    longAccel = 0f
+                }
+            }
+        }
+
+        // Speed-dependent bicycle turning rate
+        val speedFactor = (abs(speed) / 5.5f).coerceIn(0f, 1.35f) * if (speed >= 0f) 1f else -1f
+        val yawRateDegS = -smoothSteer * 58f * speedFactor
+        val nextYaw = prev.yawDeg + yawRateDegS * dt
+        val yawRad = nextYaw * (PI.toFloat() / 180f)
+
+        val nextPosX = (prev.posX + sin(yawRad) * speed * dt).coerceIn(-52f, 52f)
+        val nextPosZ = (prev.posZ + cos(yawRad) * speed * dt).coerceIn(-85f, 85f)
+
+        // Circuit surface hazards: speed hump at z~4.5, deep crater at (x~-0.9, z~25.4)
+        var vertZ = 0f
+        var impactSpike = false
+        var hazardText = "Open 4-Way City Circuit"
+        val onRoadHalfWidth = abs(nextPosX) <= 5.2f
+
+        if (onRoadHalfWidth && nextPosZ in 3.8f..5.3f && abs(speed) > 2f) {
+            vertZ = (abs(speed) * 0.65f).coerceIn(2.0f, 8.8f)
+            hazardText = "Speed Breaker Strip"
+        } else if (nextPosX in -2.4f..0.6f && nextPosZ in 24.0f..26.9f && abs(speed) > 2f) {
+            vertZ = (abs(speed) * 1.18f).coerceIn(4.5f, 16.5f)
+            impactSpike = vertZ >= 12.0f
+            if (impactSpike) {
+                longAccel -= 5.8f
+                speed *= 0.86f
+            }
+            hazardText = if (impactSpike) "CRATER HIT! Suspension Shock" else "Pothole Hazard Zone"
+        } else if (abs(nextPosX) > 6.0f && abs(nextPosZ - 15f) > 5.8f) {
+            vertZ = (abs(speed) * 0.35f).coerceIn(0.8f, 4.2f)
+            hazardText = "Off-Road / Sidewalk Curb"
+        }
+
+        // Lateral cornering G-force v * omega
+        val yawRateRadS = yawRateDegS * (PI.toFloat() / 180f)
+        val latAccel = (speed * -yawRateRadS).coerceIn(-14f, 14f)
+
+        val mag = CrashGuardDetector.computeResultantMagnitude(
+            latAccel.toDouble(),
+            longAccel.toDouble(),
+            vertZ.toDouble()
+        ).toFloat()
+        val gForce = mag / 9.81f
+
+        val pitchDeg = (longAccel * -1.15f + vertZ * 0.42f).coerceIn(-14f, 15f)
+        val rollDeg = (latAccel * 1.35f).coerceIn(-18f, 18f)
+
+        var detached = prev.phoneDetached
+        var pOffX = prev.phoneOffX
+        var pOffY = prev.phoneOffY
+        var pOffZ = prev.phoneOffZ
+        var pVx = prev.phoneVelX
+        var pVy = prev.phoneVelY
+        var pVz = prev.phoneVelZ
+
+        if (!detached && mag >= MOUNT_BREAKAWAY_THRESHOLD_MS2) {
+            detached = true
+            pVx = (-latAccel * 0.075f).coerceIn(-1.4f, 1.4f)
+            pVy = (abs(vertZ) * 0.055f + 0.35f).coerceIn(0.15f, 1.2f)
+            pVz = (-longAccel * 0.09f).coerceIn(-1.2f, 1.6f)
+        }
+        if (detached) {
+            pVy -= 9.81f * dt * 0.28f
+            pOffX = (pOffX + pVx * dt).coerceIn(-0.62f, 0.62f)
+            pOffY = (pOffY + pVy * dt).coerceIn(-0.34f, 0.45f)
+            pOffZ = (pOffZ + pVz * dt).coerceIn(-0.65f, 0.85f)
+            if (pOffY <= -0.32f) {
+                pVy = -pVy * 0.25f
+                pVx *= 0.7f
+                pVz *= 0.7f
+            }
+        }
+
+        val nextIdx = prev.frameCounter + 1
+        val nextState = prev.copy(
+            frameCounter = nextIdx,
+            posX = nextPosX,
+            posZ = nextPosZ,
+            yawDeg = nextYaw,
+            speedMs = speed,
+            smoothedSteer = smoothSteer,
+            phoneDetached = detached,
+            phoneOffX = pOffX,
+            phoneOffY = pOffY,
+            phoneOffZ = pOffZ,
+            phoneVelX = pVx,
+            phoneVelY = pVy,
+            phoneVelZ = pVz,
+            peakGForce = max(prev.peakGForce, gForce),
+            hazardAlertLabel = hazardText
+        )
+
+        val frame = AccidentForensicFrame(
+            index = nextIdx,
+            normalizedTime = 1f,
+            relativeSeconds = 0f,
+            xMs2 = latAccel,
+            yMs2 = longAccel,
+            zMs2 = vertZ,
+            resultantG = gForce,
+            speedKmh = abs(speed) * 3.6f,
+            vehiclePosX = nextPosX,
+            vehiclePosZ = nextPosZ,
+            vehicleYawDeg = nextYaw,
+            vehiclePitchDeg = pitchDeg,
+            vehicleRollDeg = rollDeg,
+            phoneLocalX = 0.08f + pOffX,
+            phoneLocalY = 0.82f + pOffY,
+            phoneLocalZ = 0.48f + pOffZ,
+            phonePitchDeg = if (detached) (pitchDeg * 1.4f + 24f) else (-18f + pitchDeg * 0.8f),
+            phoneRollDeg = if (detached) (rollDeg * 1.4f) else (rollDeg * 0.8f),
+            phoneYawDeg = 0f,
+            phoneDetached = detached,
+            isBraking = brake > 0.1f || longAccel <= -2.2f,
+            isImpactFrame = impactSpike || mag >= MOUNT_BREAKAWAY_THRESHOLD_MS2
+        )
+        return nextState to frame
+    }
+
+    /**
      * Generates a synchronized 3D rigid-body reconstruction and forensic root-cause report.
      */
     fun buildSimulation(
@@ -298,8 +505,9 @@ object AccidentPhysicsReconstructor {
         vehicleMassKg: Int = 1405
     ): AccidentSimulationBundle {
         val rawSamples = when (preset) {
-            AccidentScenarioPreset.LIVE_BLACK_BOX -> {
-                if (liveBlackBox.size >= 2) {
+            AccidentScenarioPreset.LIVE_BLACK_BOX,
+            AccidentScenarioPreset.FREE_DRIVE -> {
+                if (preset == AccidentScenarioPreset.LIVE_BLACK_BOX && liveBlackBox.size >= 2) {
                     normalizeSampleWindow(liveBlackBox, 60)
                 } else {
                     val now = System.currentTimeMillis()

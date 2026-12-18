@@ -1,7 +1,10 @@
 package com.example
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Bundle
@@ -527,6 +530,39 @@ fun MainHudScaffold(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: AppLinkConstants.ROUTE_HUD
+    var isForensicFullscreen by rememberSaveable { mutableStateOf(false) }
+    val activeFullscreen = isForensicFullscreen && currentRoute == AppLinkConstants.ROUTE_FORENSICS
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != AppLinkConstants.ROUTE_FORENSICS && isForensicFullscreen) {
+            isForensicFullscreen = false
+        }
+    }
+
+    val hostContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(activeFullscreen) {
+        val activity = hostContext.findActivityOrNull() ?: return@LaunchedEffect
+        val insets = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        insets.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (activeFullscreen) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            insets.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        } else {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            insets.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val activity = hostContext.findActivityOrNull()
+            if (activity != null) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val insets = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                insets.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
 
     fun navigateTo(route: String) {
         navController.navigate(route) {
@@ -555,10 +591,11 @@ fun MainHudScaffold(
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = if (activeFullscreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                TopAppBar(
+                if (!activeFullscreen) {
+                    TopAppBar(
                     title = {
                         Text(
                             text = stringResource(R.string.app_name),
@@ -671,10 +708,11 @@ fun MainHudScaffold(
                         containerColor = MaterialTheme.colorScheme.surface,
                         titleContentColor = MaterialTheme.colorScheme.onSurface
                     )
-                )
+                    )
+                }
             },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !activeFullscreen) {
                     NavigationBar(
                         windowInsets = WindowInsets.navigationBars,
                         containerColor = MaterialTheme.colorScheme.surface
@@ -712,9 +750,9 @@ fun MainHudScaffold(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .then(if (activeFullscreen) Modifier else Modifier.padding(innerPadding))
             ) {
-                if (useRail) {
+                if (useRail && !activeFullscreen) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface
                     ) {
@@ -877,6 +915,8 @@ fun MainHudScaffold(
                                 blackBoxSnapshot = capturedBlackBoxTrace,
                                 vehicleProfile = vehicleProfile,
                                 initialPreset = initialForensicPreset,
+                                isFullscreen = activeFullscreen,
+                                onToggleFullscreen = { nextFs -> isForensicFullscreen = nextFs },
                                 onSetLivePreviewActive = { enabled ->
                                     val hasLoc = androidx.core.content.ContextCompat.checkSelfPermission(
                                         forensicCtx,
@@ -885,6 +925,7 @@ fun MainHudScaffold(
                                     viewModel.setForensicLivePreview(enabled, hasLoc)
                                 },
                                 onAskAssistant = { prompt ->
+                                    isForensicFullscreen = false
                                     showAssistantSheet = true
                                     viewModel.sendAssistantQuery(prompt, currentRoute)
                                 }
@@ -1060,4 +1101,10 @@ private fun NavDestinationIcon(
             )
         }
     }
+}
+
+private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityOrNull()
+    else -> null
 }

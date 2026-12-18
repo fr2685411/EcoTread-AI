@@ -24,8 +24,9 @@
   - Classifies 3-axis road anomalies into **Potholes**, **Speed Bumpers**, **Sharp Turns**, and **Traffic Optimization Spots** (stop-and-go congestion bottlenecks) and computes a **Route Safety Tier** (`Safe Route`, `Moderate Caution`, `Hazardous Route`, `Dangerous Route`) across Drive HUD, Live Map, Trip Reports, and Municipal Risk Matrix.
 - **Accident Crash Guard & Quick Emergency SOS (`CrashGuardDetector`, `CrashSosAlertDialog`):**
   - Monitors high G-force multi-axis impact spikes while driving, opens a 15-second cancelable SOS countdown with live GPS coordinates + Google Maps link, supports saved emergency contacts, and offers 1-tap `112` calling & SMS/share dispatch.
-- **3D Forensic Accident Physics Simulator (`3D Lab` / `Accident3DForensicScreen`):**
-  - Captures an 80-sample multi-sensor black-box buffer (**Linear Accel + Gyroscope + 9-Axis Rotation Vector + Barometer Slope/Elevation + GPS**) and renders a realistic **Three.js WebGL 3D scene** using real web-sourced `.glb` models (**Three.js Ferrari GLB + Quaternius CC0 Smartphone GLB** with Draco decoding, PBR shadows, X-Ray cabin glass, tire skid trails, smartphone mount breakaway projectile motion, and 360° touch orbit).
+- **3D Forensic Accident Physics & Free Drive Lab (`3D Lab` / `Accident3DForensicScreen`):**
+  - Renders a realistic **Three.js WebGL 3D urban test circuit** (4-way signalized intersection, lit city towers, overhead proving-ground gantry, speed breaker, cones & hazard crater) with real web-sourced `.glb` models (**Three.js Ferrari GLB + Quaternius CC0 Smartphone GLB**, Draco WASM, PBR shadows, X-Ray cabin, tire skid trails).
+  - Supports **Fullscreen Landscape** cockpit mode with all controls overlaid, an interactive **`FREE DRIVE`** scenario with Steering/Gas/Brake/Reverse/Cruise Speed controls, **Real-Time `LIVE SENSOR`** handheld/vehicle IMU positioning, and 3 pre-built crash reconstructions.
 - **Reliable Background Drive Tracking (`DriveTrackingService` + `TelemetryRuntimeHolder`):**
   - App-scoped sensor pipeline with CPU `PARTIAL_WAKE_LOCK`, Android 14+ foreground service types, Pause/Resume/Stop controls in a live persistent notification, and battery optimization exemption shortcut.
 - **Theme Studio & Vehicle Garage:**

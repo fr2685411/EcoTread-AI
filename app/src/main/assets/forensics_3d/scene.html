@@ -65,8 +65,8 @@
       document.body.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x102030);
-      scene.fog = new THREE.FogExp2(0x102030, 0.012);
+      scene.background = new THREE.Color(0x132638);
+      scene.fog = new THREE.FogExp2(0x132638, 0.0078);
 
       const camera = new THREE.PerspectiveCamera(48, Math.max(window.innerWidth, 1) / Math.max(window.innerHeight, 1), 0.1, 220);
       camera.position.set(-4.6, 2.7, -5.8);
@@ -132,8 +132,10 @@
       const roadGroup = new THREE.Group();
       scene.add(roadGroup);
 
+      const asphaltTexNS = makeAsphaltTexture();
+      asphaltTexNS.repeat.set(1, 24);
       const asphaltMat = new THREE.MeshStandardMaterial({
-        map: makeAsphaltTexture(),
+        map: asphaltTexNS,
         roughness: 0.86,
         metalness: 0.08
       });
@@ -142,20 +144,165 @@
       roadMesh.receiveShadow = true;
       roadGroup.add(roadMesh);
 
+      // E-W Intersecting Avenue at Z = +15
+      const crossTex = makeAsphaltTexture();
+      crossTex.repeat.set(1, 18);
+      const crossMat = new THREE.MeshStandardMaterial({ map: crossTex, roughness: 0.88, metalness: 0.06 });
+      const crossRoadMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 180), crossMat);
+      crossRoadMesh.rotation.x = -Math.PI / 2;
+      crossRoadMesh.rotation.z = Math.PI / 2;
+      crossRoadMesh.position.set(0, 0.008, 15);
+      crossRoadMesh.receiveShadow = true;
+      roadGroup.add(crossRoadMesh);
+
+      // Intersection Box Overlay + Zebra Crosswalk Strips
+      const juncMat = new THREE.MeshStandardMaterial({ color: 0x1c242b, roughness: 0.88 });
+      const juncPatch = new THREE.Mesh(new THREE.PlaneGeometry(11.4, 11.0), juncMat);
+      juncPatch.rotation.x = -Math.PI / 2;
+      juncPatch.position.set(0, 0.012, 15);
+      juncPatch.receiveShadow = true;
+      roadGroup.add(juncPatch);
+
+      const stripeMat = new THREE.MeshBasicMaterial({ color: 0xe6eef5 });
+      [-4.2, -2.5, -0.8, 0.9, 2.6, 4.3].forEach((sx) => {
+        [9.0, 21.0].forEach((sz) => {
+          const zBar = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 1.9), stripeMat);
+          zBar.rotation.x = -Math.PI / 2;
+          zBar.position.set(sx, 0.018, sz);
+          roadGroup.add(zBar);
+        });
+      });
+
       const terrainMat = new THREE.MeshStandardMaterial({
-        color: 0x0b151e,
+        color: 0x0c1722,
         roughness: 0.95
       });
-      const terrainMesh = new THREE.Mesh(new THREE.PlaneGeometry(180, 240), terrainMat);
+      const terrainMesh = new THREE.Mesh(new THREE.PlaneGeometry(240, 260), terrainMat);
       terrainMesh.rotation.x = -Math.PI / 2;
       terrainMesh.position.y = -0.02;
       terrainMesh.receiveShadow = true;
       roadGroup.add(terrainMesh);
 
-      const spatialGrid = new THREE.GridHelper(200, 100, 0x38bdf8, 0x1e3548);
+      // Sidewalk Plazas in 4 Quadrants around the 4-way Intersection
+      const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x263847, roughness: 0.9 });
+      [[-24, -18, 36, 54], [24, -18, 36, 54], [-24, 52, 36, 62], [24, 52, 36, 62]].forEach(([bx, bz, bw, bd]) => {
+        const walk = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.14, bd), sidewalkMat);
+        walk.position.set(bx, 0.05, bz);
+        walk.receiveShadow = true;
+        roadGroup.add(walk);
+      });
+
+      // Procedural Lit City Tower Windows Texture
+      function makeBuildingTexture(accentHex) {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#12202d';
+        ctx.fillRect(0, 0, 128, 256);
+        for (let y = 12; y < 248; y += 20) {
+          for (let x = 10; x < 118; x += 18) {
+            const lit = ((x * 7 + y * 13) % 5) !== 0;
+            ctx.fillStyle = lit ? accentHex : '#0c1620';
+            ctx.fillRect(x, y, 10, 12);
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      const bldgMatCyan = new THREE.MeshStandardMaterial({
+        map: makeBuildingTexture('#38bdf8'),
+        emissive: 0x0b2538,
+        roughness: 0.55,
+        metalness: 0.25
+      });
+      const bldgMatWarm = new THREE.MeshStandardMaterial({
+        map: makeBuildingTexture('#fbbf24'),
+        emissive: 0x1e190b,
+        roughness: 0.6,
+        metalness: 0.2
+      });
+
+      // City Skyline Blocks
+      const cityBlocks = [
+        [-13.5, -26, 8, 16, 10, bldgMatCyan],
+        [-14.5, -8, 9, 24, 12, bldgMatWarm],
+        [-13.8, 32, 8.5, 19, 10, bldgMatCyan],
+        [-14.2, 52, 9, 28, 12, bldgMatWarm],
+        [13.5, -28, 8.5, 21, 11, bldgMatWarm],
+        [14.2, -6, 9, 17, 10, bldgMatCyan],
+        [13.8, 33, 8.5, 26, 11, bldgMatWarm],
+        [14.5, 55, 9.5, 18, 12, bldgMatCyan],
+        [-27, -18, 10, 30, 14, bldgMatCyan],
+        [27, -15, 10, 32, 14, bldgMatCyan],
+        [-27, 42, 11, 25, 14, bldgMatWarm],
+        [28, 44, 11, 29, 14, bldgMatCyan]
+      ];
+      cityBlocks.forEach(([x, z, w, h, d, mat]) => {
+        const bldg = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        bldg.position.set(x, h / 2 + 0.1, z);
+        bldg.castShadow = true;
+        bldg.receiveShadow = true;
+        roadGroup.add(bldg);
+      });
+
+      // Roadside Proving-Ground Trees & Overhead Gantry Arch
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4e342e, roughness: 0.9 });
+      const foliageMat = new THREE.MeshStandardMaterial({ color: 0x1b5e43, roughness: 0.85 });
+      [-32, -16, 2, 26, 42].forEach((tz) => {
+        [-8.2, 8.2].forEach((tx) => {
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 1.8, 7), trunkMat);
+          trunk.position.set(tx, 1.0, tz);
+          trunk.castShadow = true;
+          roadGroup.add(trunk);
+          const crown = new THREE.Mesh(new THREE.ConeGeometry(1.15, 2.8, 8), foliageMat);
+          crown.position.set(tx, 3.0, tz);
+          crown.castShadow = true;
+          roadGroup.add(crown);
+        });
+      });
+
+      // Overhead Proving Ground Arch Gantry at Z = -8
+      const gantryMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.35 });
+      [-5.9, 5.9].forEach((gx) => {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 5.4, 0.32), gantryMat);
+        post.position.set(gx, 2.7, -8);
+        post.castShadow = true;
+        roadGroup.add(post);
+      });
+      const gantryBeam = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.48, 0.45), gantryMat);
+      gantryBeam.position.set(0, 5.3, -8);
+      gantryBeam.castShadow = true;
+      roadGroup.add(gantryBeam);
+      const gantrySign = new THREE.Mesh(
+        new THREE.BoxGeometry(5.6, 0.72, 0.12),
+        new THREE.MeshBasicMaterial({ color: 0x10b981 })
+      );
+      gantrySign.position.set(0, 5.3, -8.25);
+      roadGroup.add(gantrySign);
+
+      // Intersection Corner Traffic Signal Poles at Z = +9 & +21
+      const signalPoleMat = new THREE.MeshStandardMaterial({ color: 0x263238, metalness: 0.7 });
+      const greenLampMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      [[-6.2, 9.2], [6.2, 20.8]].forEach(([sx, sz]) => {
+        const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 4.4, 8), signalPoleMat);
+        sp.position.set(sx, 2.2, sz);
+        roadGroup.add(sp);
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.9, 0.34), signalPoleMat);
+        head.position.set(sx, 4.1, sz);
+        roadGroup.add(head);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), greenLampMat);
+        bulb.position.set(sx, 3.85, sz + (sz < 15 ? -0.18 : 0.18));
+        roadGroup.add(bulb);
+      });
+
+      const spatialGrid = new THREE.GridHelper(220, 110, 0x38bdf8, 0x1e3548);
       spatialGrid.position.y = -0.01;
       spatialGrid.material.transparent = true;
-      spatialGrid.material.opacity = 0.28;
+      spatialGrid.material.opacity = 0.24;
       scene.add(spatialGrid);
 
       // Streetlights along corridor
@@ -394,7 +541,7 @@
 
       window.setCameraPreset = function (yawDeg, pitchDeg, zoomFactor) {
         const radius = 8.4 / Math.max(zoomFactor, 0.4);
-        const yawR = THREE.MathUtils.degToRad(yawDeg);
+        const yawR = THREE.MathUtils.degToRad(yawDeg) - vehicleRoot.rotation.y;
         const pitchR = THREE.MathUtils.degToRad(pitchDeg);
         const target = controls.target.clone();
         camera.position.set(
@@ -409,7 +556,41 @@
         while (obstacleGroup.children.length > 0) {
           obstacleGroup.remove(obstacleGroup.children[0]);
         }
-        if (scenarioName === 'FRONTAL_PANIC_BRAKE') {
+        if (scenarioName === 'FREE_DRIVE') {
+          // Speed Breaker Strip at Z = 4.5
+          const hump = new THREE.Mesh(
+            new THREE.BoxGeometry(10.2, 0.14, 1.3),
+            new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.6 })
+          );
+          hump.position.set(0, 0.04, 4.5);
+          hump.receiveShadow = true;
+          obstacleGroup.add(hump);
+
+          // Crater Pothole Hazard at (-0.9, 25.4) matching stepFreeDrive physics
+          const crater = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.4, 0.85, 0.16, 24),
+            new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.98 })
+          );
+          crater.position.set(-0.9, 0.01, 25.4);
+          obstacleGroup.add(crater);
+          const warnRing = new THREE.Mesh(
+            new THREE.RingGeometry(1.45, 1.72, 32),
+            new THREE.MeshBasicMaterial({ color: 0xff4d4f, side: THREE.DoubleSide })
+          );
+          warnRing.rotation.x = -Math.PI / 2;
+          warnRing.position.set(-0.9, 0.03, 25.4);
+          obstacleGroup.add(warnRing);
+
+          // Slalom Safety Cones
+          const coneGeo = new THREE.ConeGeometry(0.24, 0.62, 10);
+          const coneMat = new THREE.MeshStandardMaterial({ color: 0xff6b00, roughness: 0.5 });
+          [[-3.6, -2.0], [3.6, -2.0], [3.6, 25.4]].forEach(([cx, cz]) => {
+            const cone = new THREE.Mesh(coneGeo, coneMat);
+            cone.position.set(cx, 0.31, cz);
+            cone.castShadow = true;
+            obstacleGroup.add(cone);
+          });
+        } else if (scenarioName === 'FRONTAL_PANIC_BRAKE') {
           const barrier = new THREE.Mesh(
             new THREE.BoxGeometry(4.6, 1.15, 0.7),
             new THREE.MeshStandardMaterial({ color: 0xc1121f, roughness: 0.65, metalness: 0.15 })
@@ -476,7 +657,6 @@
         controls.target.set(f.vx, 0.9, f.vz);
         sun.position.set(f.vx + 12, 20, f.vz - 10);
         sun.target.position.set(f.vx, 0, f.vz);
-        roadGroup.position.z = Math.floor(f.vz / 8) * 8;
         spatialGrid.position.x = Math.floor(f.vx / 2) * 2;
         spatialGrid.position.z = Math.floor(f.vz / 2) * 2;
 
