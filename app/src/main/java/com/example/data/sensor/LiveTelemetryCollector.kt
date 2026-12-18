@@ -22,8 +22,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 data class GeoPoint(
@@ -36,7 +39,10 @@ data class TelemetrySamplePoint(
     val yMs2: Float,
     val zMs2: Float,
     val timestampMs: Long,
-    val speedKmh: Float = 0f
+    val speedKmh: Float = 0f,
+    val gyroYawDegS: Float = 0f,
+    val imuPitchDeg: Float = 0f,
+    val imuRollDeg: Float = 0f
 )
 
 data class LiveTelemetryState(
@@ -46,6 +52,13 @@ data class LiveTelemetryState(
     val lateralXMs2: Double = 0.0,
     val longitudinalYMs2: Double = 0.0,
     val verticalZMs2: Double = 0.0,
+    val gyroPitchDegS: Double = 0.0,
+    val gyroRollDegS: Double = 0.0,
+    val gyroYawDegS: Double = 0.0,
+    val imuPitchDeg: Double = 0.0,
+    val imuRollDeg: Double = 0.0,
+    val elevationDeltaM: Double = 0.0,
+    val slopeGradePercent: Double = 0.0,
     val speedKmh: Double = 0.0,
     val bearingDeg: Float = 0f,
     val currentLat: Double = 26.9124,
@@ -59,11 +72,70 @@ data class LiveTelemetryState(
     val waveformHistory: List<TelemetrySamplePoint> = emptyList(),
     val blackBoxHistory: List<TelemetrySamplePoint> = emptyList(),
     val sensorSourceLabel: String = "Standby",
+    val activeSensorsSummary: String = "Standby",
     val peakShockZMs2: Double = 0.0,
     val peakBrakingYMs2: Double = 0.0,
     val latestImpactMagnitudeMs2: Double? = null,
     val latestImpactTimestampMs: Long = 0L
 )
+
+/**
+ * Pure IMU and barometric physics math for phone-to-world frame alignment and road slope computation.
+ */
+object ImuPhysicsMath {
+    private const val SEA_LEVEL_HPA = 1013.25
+    private const val RAD_TO_DEG = 180.0 / PI
+
+    /**
+     * Rotates phone-frame linear acceleration using a 3x3 row-major rotation matrix (phone -> world ENU)
+     * so tilted dashboard mounts still align vertical road shock along world Z.
+     */
+    fun rotatePhoneToWorldAccel(
+        rotMatrix9: FloatArray,
+        ax: Double,
+        ay: Double,
+        az: Double
+    ): Triple<Double, Double, Double> {
+        if (rotMatrix9.size < 9) return Triple(ax, ay, az)
+        val wx = rotMatrix9[0] * ax + rotMatrix9[1] * ay + rotMatrix9[2] * az
+        val wy = rotMatrix9[3] * ax + rotMatrix9[4] * ay + rotMatrix9[5] * az
+        val wz = rotMatrix9[6] * ax + rotMatrix9[7] * ay + rotMatrix9[8] * az
+        return Triple(wx, wy, wz)
+    }
+
+    fun radPerSecToDegPerSec(radS: Double): Double = radS * RAD_TO_DEG
+
+    /**
+     * International barometric altitude formula from atmospheric pressure in hPa.
+     */
+    fun computeAltitudeMetersFromHpa(pressureHpa: Float): Double {
+        if (!pressureHpa.isFinite() || pressureHpa <= 100f) return 0.0
+        val ratio = (pressureHpa.toDouble() / SEA_LEVEL_HPA).coerceIn(0.1, 1.2)
+        return 44330.0 * (1.0 - ratio.pow(0.19029495))
+    }
+
+    fun computeSlopeGradePercent(deltaElevationM: Double, distanceKm: Double): Double {
+        val horizontalMeters = distanceKm * 1000.0
+        if (horizontalMeters < 20.0) return 0.0
+        return ((deltaElevationM / horizontalMeters) * 100.0).coerceIn(-35.0, 35.0)
+    }
+}
+
+/**
+ * Process-wide singleton holder so live sensor telemetry survives Activity backgrounding or rotation.
+ */
+object TelemetryRuntimeHolder {
+    @Volatile
+    private var instance: LiveTelemetryCollector? = null
+
+    fun get(context: Context): LiveTelemetryCollector {
+        val existing = instance
+        if (existing != null) return existing
+        return synchronized(this) {
+            instance ?: LiveTelemetryCollector(context.applicationContext).also { instance = it }
+        }
+    }
+}
 
 class LiveTelemetryCollector(context: Context) {
 
@@ -76,9 +148,24 @@ class LiveTelemetryCollector(context: Context) {
     val state: StateFlow<LiveTelemetryState> = _state.asStateFlow()
 
     private var activeAccelSensor: Sensor? = null
+    private var activeGyroSensor: Sensor? = null
+    private var activeRotationSensor: Sensor? = null
+    private var activePressureSensor: Sensor? = null
     private var usingRawAccelerometer = false
     private val gravity = FloatArray(3)
     private var gravityInitialized = false
+
+    private val rotationMatrix = FloatArray(9)
+    private val orientationAngles = FloatArray(3)
+    @Volatile private var hasRotationMatrix = false
+    @Volatile private var latestGyroPitchDegS = 0.0
+    @Volatile private var latestGyroRollDegS = 0.0
+    @Volatile private var latestGyroYawDegS = 0.0
+    @Volatile private var latestImuPitchDeg = 0.0
+    @Volatile private var latestImuRollDeg = 0.0
+    @Volatile private var latestImuYawDeg = 0.0
+    private var baselineAltitudeM: Double? = null
+    @Volatile private var latestElevationDeltaM = 0.0
 
     private var recordingStartMs = 0L
     private var accumulatedElapsedMs = 0L
@@ -93,6 +180,31 @@ class LiveTelemetryCollector(context: Context) {
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             if (_state.value.isPaused) return
+
+            when (event.sensor.type) {
+                Sensor.TYPE_GYROSCOPE -> {
+                    latestGyroPitchDegS = round1(ImuPhysicsMath.radPerSecToDegPerSec(event.values[0].toDouble()))
+                    latestGyroRollDegS = round1(ImuPhysicsMath.radPerSecToDegPerSec(event.values[1].toDouble()))
+                    latestGyroYawDegS = round1(ImuPhysicsMath.radPerSecToDegPerSec(event.values[2].toDouble()))
+                    return
+                }
+                Sensor.TYPE_ROTATION_VECTOR -> {
+                    SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                    SensorManager.getOrientation(rotationMatrix, orientationAngles)
+                    hasRotationMatrix = true
+                    latestImuYawDeg = round1(ImuPhysicsMath.radPerSecToDegPerSec(orientationAngles[0].toDouble()))
+                    latestImuPitchDeg = round1(ImuPhysicsMath.radPerSecToDegPerSec(orientationAngles[1].toDouble()))
+                    latestImuRollDeg = round1(ImuPhysicsMath.radPerSecToDegPerSec(orientationAngles[2].toDouble()))
+                    return
+                }
+                Sensor.TYPE_PRESSURE -> {
+                    val alt = ImuPhysicsMath.computeAltitudeMetersFromHpa(event.values[0])
+                    val base = baselineAltitudeM ?: alt.also { baselineAltitudeM = it }
+                    latestElevationDeltaM = round1(alt - base)
+                    return
+                }
+            }
+
             val rawX: Double
             val rawY: Double
             val rawZ: Double
@@ -118,9 +230,16 @@ class LiveTelemetryCollector(context: Context) {
                 rawZ = event.values[2].toDouble()
             }
 
+            // Use fused 9-axis rotation matrix when available to align vertical Z with gravity-up
+            val worldVerticalAlignedZ = if (hasRotationMatrix) {
+                ImuPhysicsMath.rotatePhoneToWorldAccel(rotationMatrix, rawX, rawY, rawZ).third
+            } else {
+                rawZ
+            }
+
             val x = round2(rawX)
             val y = round2(rawY)
-            val z = round2(rawZ)
+            val z = round2(worldVerticalAlignedZ)
             val nowMs = System.currentTimeMillis()
             val elapsedSec = if (recordingStartMs > 0L) {
                 (accumulatedElapsedMs + (nowMs - recordingStartMs)) / 1000L
@@ -225,7 +344,10 @@ class LiveTelemetryCollector(context: Context) {
                         yMs2 = y.toFloat(),
                         zMs2 = z.toFloat(),
                         timestampMs = nowMs,
-                        speedKmh = nextSpeed.toFloat()
+                        speedKmh = nextSpeed.toFloat(),
+                        gyroYawDegS = latestGyroYawDegS.toFloat(),
+                        imuPitchDeg = latestImuPitchDeg.toFloat(),
+                        imuRollDeg = latestImuRollDeg.toFloat()
                     )
                 } else null
 
@@ -241,10 +363,22 @@ class LiveTelemetryCollector(context: Context) {
                     current.blackBoxHistory
                 }
 
+                val slopePct = round1(
+                    ImuPhysicsMath.computeSlopeGradePercent(latestElevationDeltaM, nextDistance)
+                )
+
                 current.copy(
                     lateralXMs2 = x,
                     longitudinalYMs2 = y,
                     verticalZMs2 = z,
+                    gyroPitchDegS = latestGyroPitchDegS,
+                    gyroRollDegS = latestGyroRollDegS,
+                    gyroYawDegS = latestGyroYawDegS,
+                    imuPitchDeg = latestImuPitchDeg,
+                    imuRollDeg = latestImuRollDeg,
+                    elevationDeltaM = latestElevationDeltaM,
+                    slopeGradePercent = slopePct,
+                    bearingDeg = if (current.hasGpsFix) current.bearingDeg else ((latestImuYawDeg.toFloat() + 360f) % 360f),
                     speedKmh = nextSpeed,
                     currentLat = nextLat,
                     currentLng = nextLng,
@@ -359,11 +493,16 @@ class LiveTelemetryCollector(context: Context) {
     fun startRecording(hasLocationPermission: Boolean, walkAndStopMode: Boolean = false) {
         if (_state.value.isRecording) return
 
-        val linearSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-        val fallbackSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        activeAccelSensor = linearSensor ?: fallbackSensor
-        usingRawAccelerometer = (linearSensor == null && fallbackSensor != null)
+        resolveDeviceSensors()
         gravityInitialized = false
+        hasRotationMatrix = false
+        baselineAltitudeM = null
+        latestElevationDeltaM = 0.0
+        latestGyroPitchDegS = 0.0
+        latestGyroRollDegS = 0.0
+        latestGyroYawDegS = 0.0
+        latestImuPitchDeg = 0.0
+        latestImuRollDeg = 0.0
         recordingStartMs = System.currentTimeMillis()
         accumulatedElapsedMs = 0L
         lastEventCaptureMs = 0L
@@ -375,10 +514,9 @@ class LiveTelemetryCollector(context: Context) {
 
         val sensorDesc = buildActiveSensorLabel(
             walkAndStopMode = walkAndStopMode,
-            hasLinear = linearSensor != null,
-            hasFallback = fallbackSensor != null,
             hasLocationPermission = hasLocationPermission
         )
+        val sensorSuite = buildActiveSensorSuiteSummary(hasLocationPermission, walkAndStopMode)
 
         val initialLat = _state.value.currentLat
         val initialLng = _state.value.currentLng
@@ -393,15 +531,13 @@ class LiveTelemetryCollector(context: Context) {
             currentLng = initialLng,
             hasGpsFix = hadFix,
             routeTrack = if (hadFix || walkAndStopMode) listOf(GeoPoint(initialLat, initialLng)) else emptyList(),
-            sensorSourceLabel = sensorDesc
+            sensorSourceLabel = sensorDesc,
+            activeSensorsSummary = sensorSuite
         )
 
         registerActiveListeners(hasLocationPermission, walkAndStopMode)
     }
 
-    /**
-     * Pauses sensor and GPS updates while preserving the active trip buffer and elapsed duration.
-     */
     fun pauseRecording() {
         val current = _state.value
         if (!current.isRecording || current.isPaused) return
@@ -420,40 +556,53 @@ class LiveTelemetryCollector(context: Context) {
         }
     }
 
-    /**
-     * Resumes a paused recording without clearing captured events, distance, or route breadcrumbs.
-     */
     @SuppressLint("MissingPermission")
     fun resumeRecording(hasLocationPermission: Boolean) {
         val current = _state.value
         if (!current.isRecording || !current.isPaused) return
-        val linearSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-        val fallbackSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        activeAccelSensor = linearSensor ?: fallbackSensor
-        usingRawAccelerometer = (linearSensor == null && fallbackSensor != null)
+        resolveDeviceSensors()
         gravityInitialized = false
         recordingStartMs = System.currentTimeMillis()
         lastLocation = null
 
         val sensorDesc = buildActiveSensorLabel(
             walkAndStopMode = current.isWalkAndStopMode,
-            hasLinear = linearSensor != null,
-            hasFallback = fallbackSensor != null,
             hasLocationPermission = hasLocationPermission
         )
+        val sensorSuite = buildActiveSensorSuiteSummary(hasLocationPermission, current.isWalkAndStopMode)
         _state.update {
             it.copy(
                 isPaused = false,
-                sensorSourceLabel = sensorDesc
+                sensorSourceLabel = sensorDesc,
+                activeSensorsSummary = sensorSuite
             )
         }
         registerActiveListeners(hasLocationPermission, current.isWalkAndStopMode)
     }
 
+    private fun resolveDeviceSensors() {
+        val linearSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+        val fallbackSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        activeAccelSensor = linearSensor ?: fallbackSensor
+        usingRawAccelerometer = (linearSensor == null && fallbackSensor != null)
+        activeGyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        activeRotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        activePressureSensor = sensorManager.getDefaultSensor(Sensor.TYPE_PRESSURE)
+    }
+
     @SuppressLint("MissingPermission")
     private fun registerActiveListeners(hasLocationPermission: Boolean, walkAndStopMode: Boolean) {
         activeAccelSensor?.let { sensor ->
-            sensorManager.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_UI)
+            sensorManager.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        }
+        activeGyroSensor?.let { sensor ->
+            sensorManager.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        }
+        activeRotationSensor?.let { sensor ->
+            sensorManager.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        }
+        activePressureSensor?.let { sensor ->
+            sensorManager.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
         }
 
         if (hasLocationPermission && !walkAndStopMode) {
@@ -467,24 +616,31 @@ class LiveTelemetryCollector(context: Context) {
                     Looper.getMainLooper()
                 )
             } catch (_: SecurityException) {
-                _state.update { it.copy(sensorSourceLabel = "Linear Accel Active (GPS Denied)") }
+                _state.update { it.copy(sensorSourceLabel = "IMU Sensors Active (GPS Denied)") }
             }
         }
     }
 
+    private fun buildActiveSensorSuiteSummary(hasLocationPermission: Boolean, walkAndStopMode: Boolean): String {
+        val parts = mutableListOf<String>()
+        if (activeAccelSensor != null) parts += if (usingRawAccelerometer) "Accel" else "LinearAccel"
+        if (activeGyroSensor != null) parts += "Gyro"
+        if (activeRotationSensor != null) parts += "9-Axis IMU"
+        if (activePressureSensor != null) parts += "Barometer"
+        if (hasLocationPermission && !walkAndStopMode) parts += "GPS"
+        return parts.ifEmpty { listOf("Simulated") }.joinToString(" + ")
+    }
+
     private fun buildActiveSensorLabel(
         walkAndStopMode: Boolean,
-        hasLinear: Boolean,
-        hasFallback: Boolean,
         hasLocationPermission: Boolean
-    ): String = when {
-        walkAndStopMode && (hasLinear || hasFallback) -> "Walk & Stop Venue Test (3-Axis + Urban Speed Sim)"
-        walkAndStopMode -> "Walk & Stop Venue Test (Simulated)"
-        hasLinear && hasLocationPermission -> "Linear Accel + GPS Active"
-        hasLinear -> "Linear Accel Active (No GPS)"
-        hasFallback && hasLocationPermission -> "Filtered Accel + GPS Active"
-        hasFallback -> "Filtered Accel Active (No GPS)"
-        else -> "No Hardware Accel Detected"
+    ): String {
+        val suite = buildActiveSensorSuiteSummary(hasLocationPermission, walkAndStopMode)
+        return if (walkAndStopMode) {
+            "Walk & Stop ($suite)"
+        } else {
+            suite
+        }
     }
 
     fun stopRecordingAndBuildPayload(profile: VehicleProfile): TripTelemetryPayload? {
@@ -529,6 +685,9 @@ class LiveTelemetryCollector(context: Context) {
             previousCumulativeTireWearPercent = profile.previousCumulativeTireWearPercent,
             regenBrakingFactor = profile.regenBrakingFactor,
             tireWearMultiplier = profile.tireWearMultiplier,
+            elevationDeltaM = snapshot.elevationDeltaM,
+            slopeGradePercent = snapshot.slopeGradePercent,
+            activeSensorsSummary = snapshot.activeSensorsSummary,
             telemetryEvents = events,
             demoMode = false,
             modeLabel = if (snapshot.isWalkAndStopMode) "Walk & Stop Venue Test" else "Live Sensor Drive",
@@ -551,7 +710,8 @@ class LiveTelemetryCollector(context: Context) {
             it.copy(
                 isRecording = false,
                 isPaused = false,
-                sensorSourceLabel = "Standby"
+                sensorSourceLabel = "Standby",
+                activeSensorsSummary = "Standby"
             )
         }
     }
@@ -559,5 +719,5 @@ class LiveTelemetryCollector(context: Context) {
     private fun round1(v: Double): Double = (v * 10.0).roundToInt() / 10.0
     private fun round2(v: Double): Double = (v * 100.0).roundToInt() / 100.0
     private fun round4(v: Double): Double = (v * 10000.0).roundToInt() / 10000.0
-    private fun formatCoord(v: Double): String = String.format("%.4f", v)
+    private fun formatCoord(v: Double): String = String.format(Locale.US, "%.4f", v)
 }

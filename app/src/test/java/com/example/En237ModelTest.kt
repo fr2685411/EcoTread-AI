@@ -613,5 +613,36 @@ class En237ModelTest {
         assertTrue(liveReconstructed.causeReport.brakingAttemptedBeforeImpact)
         assertTrue(liveReconstructed.causeReport.peakMagnitudeMs2 >= 15.0)
     }
+
+    @Test
+    fun `imu physics math computes world alignment barometric slope and downhill potential energy`() {
+        val identityRot = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        val (wx, wy, wz) = com.example.data.sensor.ImuPhysicsMath.rotatePhoneToWorldAccel(identityRot, 1.2, -3.4, 5.6)
+        assertEquals(1.2, wx, 0.001)
+        assertEquals(-3.4, wy, 0.001)
+        assertEquals(5.6, wz, 0.001)
+
+        val altSea = com.example.data.sensor.ImuPhysicsMath.computeAltitudeMetersFromHpa(1013.25f)
+        val altHill = com.example.data.sensor.ImuPhysicsMath.computeAltitudeMetersFromHpa(950.0f)
+        assertEquals(0.0, altSea, 0.1)
+        assertTrue(altHill > 500.0)
+
+        val grade = com.example.data.sensor.ImuPhysicsMath.computeSlopeGradePercent(deltaElevationM = -50.0, distanceKm = 1.0)
+        assertEquals(-5.0, grade, 0.01)
+
+        val flatKj = com.example.data.model.PhysicsEmissionMath.computeBrakingEnergyDropKj(
+            massKg = 1500,
+            speedBeforeKmh = 54.0,
+            speedAfterKmh = 18.0,
+            elevationDeltaM = 0.0
+        )
+        val downhillKj = com.example.data.model.PhysicsEmissionMath.computeBrakingEnergyDropKj(
+            massKg = 1500,
+            speedBeforeKmh = 54.0,
+            speedAfterKmh = 18.0,
+            elevationDeltaM = -40.0
+        )
+        assertTrue(downhillKj > flatKj)
+    }
 }
 

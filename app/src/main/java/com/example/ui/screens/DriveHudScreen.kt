@@ -115,6 +115,7 @@ import com.example.data.model.PowertrainType
 import com.example.data.model.RouteSafetyAssessment
 import com.example.data.model.RouteSafetyTier
 import com.example.data.model.VehicleProfile
+import com.example.data.sensor.DriveTrackingService
 import com.example.data.sensor.LiveTelemetryState
 import com.example.security.getDebugAppCheckSecret
 import com.example.ui.AnalysisUiState
@@ -597,9 +598,10 @@ fun DriveHudScreen(
                                 Text(
                                     text = String.format(
                                         Locale.US,
-                                        "Peak Z: %.1f · Brake Y: %.1f m/s²",
+                                        "Peak Z: %.1f · Brake Y: %.1f m/s² · Slope %+.1f%%",
                                         liveTelemetry.peakShockZMs2,
-                                        liveTelemetry.peakBrakingYMs2
+                                        liveTelemetry.peakBrakingYMs2,
+                                        liveTelemetry.slopeGradePercent
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
@@ -643,12 +645,64 @@ fun DriveHudScreen(
                                 )
 
                                 FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shape = MaterialTheme.shapes.small
+                                    ) {
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "Gyro Yaw %.0f°/s · Pitch %.0f° · Roll %.0f°",
+                                                liveTelemetry.gyroYawDegS,
+                                                liveTelemetry.imuPitchDeg,
+                                                liveTelemetry.imuRollDeg
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shape = MaterialTheme.shapes.small
+                                    ) {
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "Barometer %+.1fm · Grade %+.1f%%",
+                                                liveTelemetry.elevationDeltaM,
+                                                liveTelemetry.slopeGradePercent
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                val batteryExempt = remember(liveTelemetry.isRecording) {
+                                    DriveTrackingService.isIgnoringBatteryOptimizations(context)
+                                }
+                                if (!batteryExempt) {
+                                    OutlinedButton(
+                                        onClick = { DriveTrackingService.requestIgnoreBatteryOptimizations(context) },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Keep Running in Background (Disable Battery Restriction)")
+                                    }
+                                }
+
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "Source: ${liveTelemetry.sensorSourceLabel}",
+                                        text = "Sensors: ${liveTelemetry.sensorSourceLabel}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

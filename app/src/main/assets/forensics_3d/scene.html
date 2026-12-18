@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>EcoTread 3D Forensic Physics Engine</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060c12;
+      touch-action: none;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #loader {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #80f5c5;
+      background: radial-gradient(circle at center, #0e222e 0%, #060c12 100%);
+      font-size: 13px;
+      letter-spacing: 0.4px;
+      pointer-events: none;
+      transition: opacity 0.35s ease;
+    }
+  </style>
+  <script src="https://ecotread.local/assets/forensics_3d/three.min.js"></script>
+  <script src="https://ecotread.local/assets/forensics_3d/OrbitControls.js"></script>
+  <script src="https://ecotread.local/assets/forensics_3d/DRACOLoader.js"></script>
+  <script src="https://ecotread.local/assets/forensics_3d/GLTFLoader.js"></script>
+</head>
+<body>
+  <div id="loader">Loading WebGL 3D Vehicle &amp; Cabin Smartphone Models...</div>
+  <script>
+    (function () {
+      const ASSET_BASE = 'https://ecotread.local/assets/forensics_3d/';
+      const loaderEl = document.getElementById('loader');
+
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      } catch (e) {
+        console.error('ECOTREAD_3D WebGL init failed: ' + e);
+        if (loaderEl) loaderEl.textContent = 'WebGL unavailable: ' + e;
+        return;
+      }
+      console.log('ECOTREAD_3D: WebGL initialized ' + window.innerWidth + 'x' + window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.32;
+      document.body.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x102030);
+      scene.fog = new THREE.FogExp2(0x102030, 0.012);
+
+      const camera = new THREE.PerspectiveCamera(48, Math.max(window.innerWidth, 1) / Math.max(window.innerHeight, 1), 0.1, 220);
+      camera.position.set(-4.6, 2.7, -5.8);
+
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.maxPolarAngle = Math.PI * 0.48;
+      controls.minDistance = 1.4;
+      controls.maxDistance = 24;
+
+      // Studio + Street Lighting
+      const hemi = new THREE.HemisphereLight(0xdaf0ff, 0x263849, 1.45);
+      scene.add(hemi);
+
+      const sun = new THREE.DirectionalLight(0xfff4e0, 2.1);
+      sun.position.set(12, 20, -10);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(1024, 1024);
+      sun.shadow.camera.near = 2;
+      sun.shadow.camera.far = 65;
+      const d = 18;
+      sun.shadow.camera.left = -d;
+      sun.shadow.camera.right = d;
+      sun.shadow.camera.top = d;
+      sun.shadow.camera.bottom = -d;
+      scene.add(sun);
+      scene.add(sun.target);
+
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
+      rimLight.position.set(-10, 8, 12);
+      scene.add(rimLight);
+
+      // Procedural Asphalt Road Texture
+      function makeAsphaltTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#1b2229';
+        ctx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 6500; i++) {
+          const v = 22 + Math.floor(Math.random() * 24);
+          ctx.fillStyle = `rgb(${v},${v + 3},${v + 6})`;
+          ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+        }
+        // Shoulders
+        ctx.fillStyle = '#d8e3eb';
+        ctx.fillRect(26, 0, 8, 512);
+        ctx.fillRect(478, 0, 8, 512);
+        // Dashed center line
+        ctx.fillStyle = '#ffca3a';
+        for (let y = 20; y < 512; y += 96) {
+          ctx.fillRect(250, y, 12, 52);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(1, 24);
+        return tex;
+      }
+
+      const roadGroup = new THREE.Group();
+      scene.add(roadGroup);
+
+      const asphaltMat = new THREE.MeshStandardMaterial({
+        map: makeAsphaltTexture(),
+        roughness: 0.86,
+        metalness: 0.08
+      });
+      const roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(11, 240), asphaltMat);
+      roadMesh.rotation.x = -Math.PI / 2;
+      roadMesh.receiveShadow = true;
+      roadGroup.add(roadMesh);
+
+      const terrainMat = new THREE.MeshStandardMaterial({
+        color: 0x0b151e,
+        roughness: 0.95
+      });
+      const terrainMesh = new THREE.Mesh(new THREE.PlaneGeometry(180, 240), terrainMat);
+      terrainMesh.rotation.x = -Math.PI / 2;
+      terrainMesh.position.y = -0.02;
+      terrainMesh.receiveShadow = true;
+      roadGroup.add(terrainMesh);
+
+      // Streetlights along corridor
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x455a64, metalness: 0.7, roughness: 0.3 });
+      const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffecb3 });
+      for (let z = -96; z <= 96; z += 24) {
+        [-6.2, 6.2].forEach((sideX) => {
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5.2, 8), poleMat);
+          pole.position.set(sideX, 2.6, z);
+          roadGroup.add(pole);
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(sideX < 0 ? 1.4 : -1.4, 0.08, 0.08), poleMat);
+          arm.position.set(sideX + (sideX < 0 ? 0.65 : -0.65), 5.15, z);
+          roadGroup.add(arm);
+          const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), bulbMat);
+          lamp.position.set(sideX + (sideX < 0 ? 1.3 : -1.3), 5.05, z);
+          roadGroup.add(lamp);
+        });
+      }
+
+      // Vehicle Assembly Root
+      const vehicleRoot = new THREE.Group();
+      scene.add(vehicleRoot);
+
+      const carTiltPivot = new THREE.Group();
+      vehicleRoot.add(carTiltPivot);
+
+      let carWheels = [];
+      let bodyMaterials = [];
+      let glassMaterials = [];
+      let brakeLightMeshL = null;
+      let brakeLightMeshR = null;
+
+      // In-cabin 3D Smartphone Assembly
+      const phonePivot = new THREE.Group();
+      carTiltPivot.add(phonePivot);
+
+      // Mount anchor + breakaway tether line
+      const mountPos = new THREE.Vector3(0.06, 0.88, 0.45);
+      const tetherGeo = new THREE.BufferGeometry().setFromPoints([mountPos.clone(), mountPos.clone()]);
+      const tetherMat = new THREE.LineBasicMaterial({ color: 0xffb703 });
+      const tetherLine = new THREE.Line(tetherGeo, tetherMat);
+      tetherLine.visible = false;
+      carTiltPivot.add(tetherLine);
+
+      // Phone glow halo (helps see phone even through tinted windshield)
+      const phoneHalo = new THREE.PointLight(0x00f5d4, 1.4, 1.6);
+      phonePivot.add(phoneHalo);
+
+      // 3D Force Vector Arrow + Shockwave Ring
+      const forceArrow = new THREE.ArrowHelper(
+        new THREE.Vector3(0, 0, -1),
+        new THREE.Vector3(0, 1.05, 0),
+        1.5,
+        0xff4d4f,
+        0.35,
+        0.22
+      );
+      vehicleRoot.add(forceArrow);
+
+      const shockRingGeo = new THREE.RingGeometry(0.8, 1.15, 36);
+      const shockRingMat = new THREE.MeshBasicMaterial({
+        color: 0xff4d4f,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.0
+      });
+      const shockRing = new THREE.Mesh(shockRingGeo, shockRingMat);
+      shockRing.rotation.x = -Math.PI / 2;
+      shockRing.position.y = 0.05;
+      vehicleRoot.add(shockRing);
+
+      // Scenario Obstacles Container
+      const obstacleGroup = new THREE.Group();
+      scene.add(obstacleGroup);
+
+      // Tire Skid Trail Line
+      const maxSkidPoints = 120;
+      const skidPositionsL = new Float32Array(maxSkidPoints * 3);
+      const skidPositionsR = new Float32Array(maxSkidPoints * 3);
+      const skidGeoL = new THREE.BufferGeometry();
+      const skidGeoR = new THREE.BufferGeometry();
+      skidGeoL.setAttribute('position', new THREE.BufferAttribute(skidPositionsL, 3));
+      skidGeoR.setAttribute('position', new THREE.BufferAttribute(skidPositionsR, 3));
+      const skidMat = new THREE.LineBasicMaterial({ color: 0xffb703, transparent: true, opacity: 0.85 });
+      scene.add(new THREE.Line(skidGeoL, skidMat));
+      scene.add(new THREE.Line(skidGeoR, skidMat));
+
+      // Fallback crisp procedural car/phone while GLB decodes (replaced as soon as GLB loads)
+      function addFallbackCarMesh() {
+        const fb = new THREE.Mesh(
+          new THREE.BoxGeometry(1.85, 0.7, 4.3),
+          new THREE.MeshStandardMaterial({ color: 0x1e6b52, transparent: true, opacity: 0.6 })
+        );
+        fb.position.y = 0.62;
+        fb.name = 'fallbackCar';
+        carTiltPivot.add(fb);
+      }
+      addFallbackCarMesh();
+
+      // Load Real Web GLB Models (Three.js Ferrari + Quaternius CC0 Phone)
+      const dracoLoader = new THREE.DRACOLoader();
+      dracoLoader.setDecoderPath(ASSET_BASE + 'draco/');
+      const gltfLoader = new THREE.GLTFLoader();
+      gltfLoader.setDRACOLoader(dracoLoader);
+
+      let modelsLoaded = 0;
+      function markLoaded() {
+        modelsLoaded += 1;
+        if (modelsLoaded >= 2 && loaderEl) {
+          loaderEl.style.opacity = '0';
+          setTimeout(() => { if (loaderEl) loaderEl.style.display = 'none'; }, 380);
+        }
+      }
+
+      gltfLoader.load(
+        ASSET_BASE + 'car.glb',
+        (gltf) => {
+          const oldFb = carTiltPivot.getObjectByName('fallbackCar');
+          if (oldFb) carTiltPivot.remove(oldFb);
+
+          const car = gltf.scene;
+          const box = new THREE.Box3().setFromObject(car);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const scale = 4.4 / Math.max(size.z, 0.1);
+          car.scale.setScalar(scale);
+
+          const scaledBox = new THREE.Box3().setFromObject(car);
+          const center = new THREE.Vector3();
+          scaledBox.getCenter(center);
+          car.position.x -= center.x;
+          car.position.z -= center.z;
+          car.position.y -= scaledBox.min.y;
+          // Three.js ferrari faces -Z by default -> rotate 180 deg so front faces +Z (travel direction)
+          car.rotation.y = Math.PI;
+
+          car.traverse((child) => {
+            if (child.isMesh) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+              const n = (child.name || '').toLowerCase();
+              if (n.includes('wheel_')) {
+                carWheels.push(child);
+              }
+              if (child.material) {
+                const mats = Array.isArray(child.material) ? child.material : [child.material];
+                mats.forEach((m) => {
+                  const mn = (m.name || '').toLowerCase();
+                  if (mn.includes('body') || mn.includes('paint') || mn.includes('car_')) {
+                    bodyMaterials.push(m);
+                  } else if (mn.includes('glass') || mn.includes('window')) {
+                    glassMaterials.push(m);
+                  }
+                });
+              }
+            }
+          });
+
+          // Glowing Volumetric Brake Taillights
+          const lightGeo = new THREE.BoxGeometry(0.22, 0.075, 0.04);
+          const tailMatL = new THREE.MeshBasicMaterial({ color: 0x661010 });
+          const tailMatR = new THREE.MeshBasicMaterial({ color: 0x661010 });
+          brakeLightMeshL = new THREE.Mesh(lightGeo, tailMatL);
+          brakeLightMeshR = new THREE.Mesh(lightGeo, tailMatR);
+          brakeLightMeshL.position.set(-0.56, 0.78, -2.06);
+          brakeLightMeshR.position.set(0.56, 0.78, -2.06);
+          carTiltPivot.add(brakeLightMeshL);
+          carTiltPivot.add(brakeLightMeshR);
+
+          carTiltPivot.add(car);
+          applyXRay(currentXRay);
+          console.log('ECOTREAD_3D: car.glb loaded, wheels=' + carWheels.length);
+          markLoaded();
+        },
+        undefined,
+        (err) => {
+          console.error('ECOTREAD_3D: car.glb error ' + err);
+          markLoaded();
+        }
+      );
+
+      gltfLoader.load(
+        ASSET_BASE + 'phone.glb',
+        (gltf) => {
+          const phone = gltf.scene;
+          const box = new THREE.Box3().setFromObject(phone);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z, 0.01);
+          // Scale smartphone to crisp 0.34m cabin-inspection hero size so it's readable inside the windshield
+          const scale = 0.34 / maxDim;
+          phone.scale.setScalar(scale);
+
+          const sBox = new THREE.Box3().setFromObject(phone);
+          const center = new THREE.Vector3();
+          sBox.getCenter(center);
+          phone.position.sub(center);
+
+          phone.traverse((c) => {
+            if (c.isMesh && c.material) {
+              c.castShadow = true;
+              c.material.emissive = new THREE.Color(0x0a3d33);
+              c.material.emissiveIntensity = 0.55;
+            }
+          });
+          phonePivot.add(phone);
+          console.log('ECOTREAD_3D: phone.glb loaded');
+          markLoaded();
+        },
+        undefined,
+        (err) => {
+          console.error('ECOTREAD_3D: phone.glb error ' + err);
+          markLoaded();
+        }
+      );
+
+      let currentXRay = true;
+      function applyXRay(enabled) {
+        currentXRay = !!enabled;
+        bodyMaterials.forEach((m) => {
+          m.transparent = enabled;
+          m.opacity = enabled ? 0.34 : 1.0;
+          m.depthWrite = !enabled;
+          m.needsUpdate = true;
+        });
+        glassMaterials.forEach((m) => {
+          m.transparent = true;
+          m.opacity = enabled ? 0.14 : 0.45;
+          m.needsUpdate = true;
+        });
+      }
+
+      window.setXRayCabin = function (enabled) {
+        applyXRay(enabled);
+      };
+
+      window.setCameraPreset = function (yawDeg, pitchDeg, zoomFactor) {
+        const radius = 8.4 / Math.max(zoomFactor, 0.4);
+        const yawR = THREE.MathUtils.degToRad(yawDeg);
+        const pitchR = THREE.MathUtils.degToRad(pitchDeg);
+        const target = controls.target.clone();
+        camera.position.set(
+          target.x + Math.sin(yawR) * Math.cos(pitchR) * radius,
+          target.y + Math.sin(pitchR) * radius,
+          target.z - Math.cos(yawR) * Math.cos(pitchR) * radius
+        );
+        controls.update();
+      };
+
+      window.setScenarioObstacle = function (scenarioName, peakX, peakZ) {
+        while (obstacleGroup.children.length > 0) {
+          obstacleGroup.remove(obstacleGroup.children[0]);
+        }
+        if (scenarioName === 'FRONTAL_PANIC_BRAKE') {
+          const barrier = new THREE.Mesh(
+            new THREE.BoxGeometry(4.6, 1.15, 0.7),
+            new THREE.MeshStandardMaterial({ color: 0xc1121f, roughness: 0.65, metalness: 0.15 })
+          );
+          barrier.position.set(peakX, 0.58, peakZ + 2.45);
+          barrier.castShadow = true;
+          barrier.receiveShadow = true;
+          obstacleGroup.add(barrier);
+        } else if (scenarioName === 'POTHOLE_BLOWOUT_SPIN') {
+          const crater = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.15, 0.75, 0.14, 24),
+            new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.98 })
+          );
+          crater.position.set(peakX, -0.02, peakZ);
+          obstacleGroup.add(crater);
+          const warnRing = new THREE.Mesh(
+            new THREE.RingGeometry(1.2, 1.42, 32),
+            new THREE.MeshBasicMaterial({ color: 0xff4d4f, side: THREE.DoubleSide })
+          );
+          warnRing.rotation.x = -Math.PI / 2;
+          warnRing.position.set(peakX, 0.03, peakZ);
+          obstacleGroup.add(warnRing);
+        } else if (scenarioName === 'SIDE_TBONE_INTERSECTION') {
+          const intruder = new THREE.Mesh(
+            new THREE.BoxGeometry(4.1, 1.38, 1.9),
+            new THREE.MeshStandardMaterial({ color: 0xe63946, transparent: true, opacity: 0.78, roughness: 0.4 })
+          );
+          intruder.position.set(peakX + 2.55, 0.7, peakZ);
+          intruder.castShadow = true;
+          obstacleGroup.add(intruder);
+        }
+      };
+
+      let hasInitialFollow = false;
+      let lastFollowX = 0;
+      let lastFollowZ = 0;
+      let skidCount = 0;
+      let prevTrailFrameIdx = -1;
+
+      window.updateForensicFrame = function (f) {
+        if (!f) return;
+
+        // Keep user orbit offset locked relative to moving vehicle even across loop resets
+        if (!hasInitialFollow) {
+          camera.position.set(f.vx - 4.6, 2.7, f.vz - 5.8);
+          hasInitialFollow = true;
+        } else {
+          const dx = f.vx - lastFollowX;
+          const dz = f.vz - lastFollowZ;
+          camera.position.x += dx;
+          camera.position.z += dz;
+        }
+        lastFollowX = f.vx;
+        lastFollowZ = f.vz;
+
+        vehicleRoot.position.set(f.vx, 0, f.vz);
+        vehicleRoot.rotation.y = THREE.MathUtils.degToRad(f.yaw);
+        const pitchRad = THREE.MathUtils.degToRad(f.pitch);
+        const rollRad = THREE.MathUtils.degToRad(f.roll);
+        carTiltPivot.position.y = Math.abs(Math.sin(pitchRad)) * 1.15 + Math.abs(Math.sin(rollRad)) * 0.45;
+        carTiltPivot.rotation.x = pitchRad;
+        carTiltPivot.rotation.z = rollRad;
+
+        controls.target.set(f.vx, 0.9, f.vz);
+        sun.position.set(f.vx + 12, 20, f.vz - 10);
+        sun.target.position.set(f.vx, 0, f.vz);
+        roadGroup.position.z = Math.floor(f.vz / 8) * 8;
+
+        // Rotate wheels proportionally to speed
+        const spin = (f.speed / 3.6) * 0.085;
+        carWheels.forEach((w) => {
+          w.rotation.x += spin;
+        });
+
+        // Brake Lights Glow
+        const brakeHex = (f.braking || f.impact) ? 0xff1e38 : 0x450a0a;
+        if (brakeLightMeshL) brakeLightMeshL.material.color.setHex(brakeHex);
+        if (brakeLightMeshR) brakeLightMeshR.material.color.setHex(brakeHex);
+
+        // Smartphone Mount / Breakaway Projectile Pose inside Cabin
+        phonePivot.position.set(f.px, f.py, f.pz);
+        phonePivot.rotation.set(
+          THREE.MathUtils.degToRad(f.ppitch),
+          THREE.MathUtils.degToRad(f.pyaw),
+          THREE.MathUtils.degToRad(f.proll)
+        );
+        phoneHalo.color.setHex(f.detached || f.impact ? 0xffb703 : 0x00f5d4);
+        phoneHalo.intensity = f.detached ? 2.4 : 1.2;
+
+        if (f.detached) {
+          tetherLine.visible = true;
+          const posAttr = tetherLine.geometry.attributes.position;
+          posAttr.setXYZ(0, mountPos.x, mountPos.y, mountPos.z);
+          posAttr.setXYZ(1, f.px, f.py, f.pz);
+          posAttr.needsUpdate = true;
+        } else {
+          tetherLine.visible = false;
+        }
+
+        // 3D Force Vector Arrow
+        const dir = new THREE.Vector3(f.ax, f.az, f.ay);
+        const mag = dir.length();
+        if (mag > 0.3) {
+          dir.normalize();
+          forceArrow.visible = true;
+          forceArrow.setDirection(dir);
+          forceArrow.setLength(Math.min(0.6 + mag * 0.16, 4.2), 0.38, 0.22);
+          forceArrow.setColor(new THREE.Color(f.g >= 1.35 ? 0xff4d4f : 0x38bdf8));
+        } else {
+          forceArrow.visible = false;
+        }
+
+        // Shockwave Ring on Impact
+        if (f.impact) {
+          const pulse = 1.0 + (f.idx % 3) * 0.55;
+          shockRing.scale.set(pulse, pulse, 1);
+          shockRingMat.opacity = 0.72;
+        } else {
+          shockRingMat.opacity = 0.0;
+        }
+
+        // Skid Trail Accumulation
+        if (f.idx <= 1 || f.idx < prevTrailFrameIdx) {
+          skidCount = 0;
+        }
+        prevTrailFrameIdx = f.idx;
+        if (skidCount < maxSkidPoints) {
+          const yr = THREE.MathUtils.degToRad(f.yaw);
+          const ox = Math.cos(yr) * 0.78;
+          const oz = -Math.sin(yr) * 0.78;
+          const i3 = skidCount * 3;
+          skidPositionsL[i3] = f.vx - ox;
+          skidPositionsL[i3 + 1] = 0.03;
+          skidPositionsL[i3 + 2] = f.vz - oz;
+          skidPositionsR[i3] = f.vx + ox;
+          skidPositionsR[i3 + 1] = 0.03;
+          skidPositionsR[i3 + 2] = f.vz + oz;
+          skidCount += 1;
+          skidGeoL.setDrawRange(0, skidCount);
+          skidGeoR.setDrawRange(0, skidCount);
+          skidGeoL.attributes.position.needsUpdate = true;
+          skidGeoR.attributes.position.needsUpdate = true;
+        }
+      };
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        renderer.render(scene, camera);
+      }
+      animate();
+    })();
+  </script>
+</body>
+</html>

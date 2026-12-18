@@ -81,30 +81,45 @@ data class TelemetryEvent(
 }
 
 object PhysicsEmissionMath {
+    private const val GRAVITY_MS2 = 9.80665
+
     /**
      * Computes dissipated braking kinetic energy in kilojoules:
-     * E = 0.5 * m * (v_start^2 - v_end^2), where v is converted from km/h to m/s.
+     * E = 0.5 * m * (v_start^2 - v_end^2) + downhill potential energy contribution (-m * g * deltaH),
+     * where v is converted from km/h to m/s and downhill descents (deltaH < 0) increase brake heat load.
      */
     fun computeBrakingEnergyDropKj(
         massKg: Int,
         speedBeforeKmh: Double,
-        speedAfterKmh: Double
+        speedAfterKmh: Double,
+        elevationDeltaM: Double = 0.0
     ): Double {
-        if (speedBeforeKmh <= speedAfterKmh) return 0.0
+        if (speedBeforeKmh <= speedAfterKmh && elevationDeltaM >= 0.0) return 0.0
         val vStartMs = speedBeforeKmh / 3.6
         val vEndMs = max(0.0, speedAfterKmh) / 3.6
-        val joules = 0.5 * massKg * ((vStartMs * vStartMs) - (vEndMs * vEndMs))
-        return max(0.0, joules / 1000.0)
+        val kineticJ = if (speedBeforeKmh > speedAfterKmh) {
+            0.5 * massKg * ((vStartMs * vStartMs) - (vEndMs * vEndMs))
+        } else 0.0
+        // Downhill descent (elevationDeltaM < 0) converts potential energy into braking dissipation
+        val slopeBrakingJ = if (elevationDeltaM < 0.0) {
+            massKg * GRAVITY_MS2 * (-elevationDeltaM) * 0.25
+        } else 0.0
+        return max(0.0, (kineticJ + slopeBrakingJ) / 1000.0)
     }
 
-    fun computeTotalTripDissipatedKj(payload: TripTelemetryPayload): Double =
-        payload.telemetryEvents.sumOf { evt ->
+    fun computeTotalTripDissipatedKj(payload: TripTelemetryPayload): Double {
+        val perEventElevation = if (payload.telemetryEvents.isNotEmpty()) {
+            payload.elevationDeltaM / payload.telemetryEvents.size.toDouble()
+        } else 0.0
+        return payload.telemetryEvents.sumOf { evt ->
             computeBrakingEnergyDropKj(
                 massKg = payload.estimatedMassKg,
                 speedBeforeKmh = evt.speedBeforeKmh,
-                speedAfterKmh = evt.speedAfterKmh
+                speedAfterKmh = evt.speedAfterKmh,
+                elevationDeltaM = perEventElevation
             )
         }
+    }
 }
 
 data class TripTelemetryPayload(
@@ -123,6 +138,9 @@ data class TripTelemetryPayload(
     val regenBrakingFactor: Double = powertrain.defaultRegenFactor,
     val tireWearMultiplier: Double = powertrain.defaultTireMultiplier,
     val previousCumulativeTireWearPercent: Double = 36.0,
+    val elevationDeltaM: Double = 0.0,
+    val slopeGradePercent: Double = 0.0,
+    val activeSensorsSummary: String = "Accel + GPS",
     val modeLabel: String = if (demoMode) "Jaipur Corridor Replay" else "Live Sensor Drive"
 ) {
     val totalDissipatedKineticEnergyKj: Double
@@ -140,6 +158,9 @@ data class TripTelemetryPayload(
             put("regen_braking_factor", regenBrakingFactor)
             put("tire_wear_multiplier", tireWearMultiplier)
             put("dissipated_kinetic_energy_kj", String.format(java.util.Locale.US, "%.2f", totalDissipatedKineticEnergyKj).toDouble())
+            put("elevation_delta_m", String.format(java.util.Locale.US, "%.1f", elevationDeltaM).toDouble())
+            put("slope_grade_percent", String.format(java.util.Locale.US, "%.1f", slopeGradePercent).toDouble())
+            put("sensors_used", activeSensorsSummary)
             if (engineSpec.isNotBlank()) put("engine_or_battery", engineSpec)
             if (powerLabel.isNotBlank()) put("power_output", powerLabel)
             if (torqueNm > 0) put("torque_nm", torqueNm)

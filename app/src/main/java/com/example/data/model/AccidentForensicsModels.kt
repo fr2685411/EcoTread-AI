@@ -172,16 +172,29 @@ object AccidentPhysicsReconstructor {
             ).toFloat()
             val gForce = mag / 9.81f
 
-            // Integrate world vehicle motion from speed + lateral X-force spin
+            // Integrate world vehicle motion using hardware Gyroscope yaw rate when present, else lateral G estimate
             val speedMs = (s.speedKmh / 3.6f).coerceIn(0f, 45f)
-            yaw += (s.xMs2 * 0.42f).coerceIn(-4.2f, 4.2f)
+            val yawDelta = if (abs(s.gyroYawDegS) > 0.5f) {
+                (s.gyroYawDegS * dt).coerceIn(-12f, 12f)
+            } else {
+                (s.xMs2 * 0.42f).coerceIn(-4.2f, 4.2f)
+            }
+            yaw += yawDelta
             val rad = yaw * (PI.toFloat() / 180f)
             posZ += cos(rad) * speedMs * dt * 0.42f
             posX += sin(rad) * speedMs * dt * 0.42f
 
-            // Suspension nose-dive under braking (Y < 0 -> pitch forward) and roll under lateral X
-            val pitchDeg = (s.yMs2 * -1.45f + s.zMs2 * 0.65f).coerceIn(-16f, 18f)
-            val rollDeg = (s.xMs2 * 1.55f).coerceIn(-22f, 22f)
+            // Use hardware 9-axis IMU pitch/roll when recorded, else derive suspension dive & roll from forces
+            val pitchDeg = if (abs(s.imuPitchDeg) > 1.2f) {
+                s.imuPitchDeg.coerceIn(-25f, 25f)
+            } else {
+                (s.yMs2 * -1.45f + s.zMs2 * 0.65f).coerceIn(-16f, 18f)
+            }
+            val rollDeg = if (abs(s.imuRollDeg) > 1.2f) {
+                s.imuRollDeg.coerceIn(-28f, 28f)
+            } else {
+                (s.xMs2 * 1.55f).coerceIn(-22f, 22f)
+            }
 
             // Dashboard smartphone mount breakaway & cabin projectile physics
             if (!phoneDetached && mag >= MOUNT_BREAKAWAY_THRESHOLD_MS2) {

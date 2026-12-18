@@ -106,7 +106,7 @@ import com.example.data.prefs.AppPreferencesStore
 import com.example.data.prefs.HudAccentTheme
 import com.example.data.prefs.ThemeMode
 import com.example.data.sensor.AndroidDriveServiceController
-import com.example.data.sensor.LiveTelemetryCollector
+import com.example.data.sensor.TelemetryRuntimeHolder
 import com.example.navigation.AppDeepLinkTarget
 import com.example.navigation.AppLinkConstants
 import com.example.navigation.AppLinks
@@ -362,7 +362,7 @@ fun MainHudScaffold(
                 EcoTreadViewModel(
                     repository = repository,
                     aiEngine = En237AiEngine(),
-                    telemetryCollector = LiveTelemetryCollector(app),
+                    telemetryCollector = TelemetryRuntimeHolder.get(app),
                     prefsStore = prefsStore,
                     currentUserId = sessionUid,
                     isGuestMode = isGuestMode,

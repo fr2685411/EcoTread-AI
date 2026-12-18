@@ -10,8 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -156,6 +159,7 @@ class DriveTrackingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observerJob: Job? = null
     private var lastNotifyMs = 0L
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -176,6 +180,7 @@ class DriveTrackingService : Service() {
                     if (it.isActive) it.copy(isPaused = !it.isPaused) else it
                 }
                 DriveServiceBridge.updateStatus(updated)
+                if (updated.isPaused) releaseWakeLock() else acquireWakeLock()
                 promoteOrUpdateNotification(updated, forceImmediate = true)
                 return START_STICKY
             }
@@ -186,6 +191,7 @@ class DriveTrackingService : Service() {
             }
             else -> {
                 val snapshot = DriveServiceBridge.statusFlow.value
+                if (!snapshot.isPaused) acquireWakeLock() else releaseWakeLock()
                 promoteOrUpdateNotification(snapshot, forceImmediate = true)
                 startObservingState()
                 return START_STICKY
@@ -329,7 +335,28 @@ class DriveTrackingService : Service() {
         }
     }
 
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        runCatching {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "EcoTread:LiveDriveWakeLock").apply {
+                setReferenceCounted(false)
+                acquire(6L * 60L * 60L * 1000L)
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        }
+        wakeLock = null
+    }
+
     private fun stopForegroundCompat() {
+        releaseWakeLock()
         observerJob?.cancel()
         observerJob = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -337,12 +364,27 @@ class DriveTrackingService : Service() {
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         observerJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
 
     companion object {
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            val pm = context.getSystemService(PowerManager::class.java) ?: return true
+            return pm.isIgnoringBatteryOptimizations(context.packageName)
+        }
+
+        fun requestIgnoreBatteryOptimizations(context: Context) {
+            runCatching {
+                val intent = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+        }
         const val CHANNEL_ID = "ecotread_live_drive"
         const val NOTIFICATION_ID = 2371
         const val ACTION_START_OR_UPDATE = "com.example.action.DRIVE_START_OR_UPDATE"

@@ -1023,8 +1023,11 @@ class EcoTreadViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        driveServiceController.stop()
-        telemetryCollector.stopListeners()
+        // Keep active background drive tracking & foreground notification alive if Activity rotates or closes while recording.
+        if (!telemetryCollector.state.value.isRecording) {
+            driveServiceController.stop()
+            telemetryCollector.stopListeners()
+        }
     }
 }
 
