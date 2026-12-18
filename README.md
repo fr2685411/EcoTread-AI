@@ -20,6 +20,10 @@
 - **Trip History & Municipal Risk Matrix (`TripHistoryScreen`, `RiskMatrixScreen`):**
   - Stores analyzed trips and geo-tagged municipal defect tickets (`OPEN` → `DISPATCHED` → `RESOLVED` with terminal lock) in Cloud Firestore, with civic jurisdiction routing (`JDA`, `JMC`, `NHAI`).
   - Works seamlessly in **Guest Mode** (local DataStore) and automatically migrates offline guest trips upon sign-in (Google Sign-In via Credential Manager or Mobile OTP).
+- **Route Safety Rating, Bumpers/Potholes/Sharp Turns & Traffic Optimization (`RouteSafetyAnalyzer`):**
+  - Classifies 3-axis road anomalies into **Potholes**, **Speed Bumpers**, **Sharp Turns**, and **Traffic Optimization Spots** (stop-and-go congestion bottlenecks) and computes a **Route Safety Tier** (`Safe Route`, `Moderate Caution`, `Hazardous Route`, `Dangerous Route`) across Drive HUD, Live Map, Trip Reports, and Municipal Risk Matrix.
+- **Accident Crash Guard & Quick Emergency SOS (`CrashGuardDetector`, `CrashSosAlertDialog`):**
+  - Monitors high G-force multi-axis impact spikes while driving, opens a 15-second cancelable SOS countdown with live GPS coordinates + Google Maps link, supports saved emergency contacts, and offers 1-tap `112` calling & SMS/share dispatch.
 - **Theme Studio & Vehicle Garage:**
   - Supports `DARK`, `AMOLED`, `LIGHT`, and `SYSTEM` display modes plus 7 HUD accent palettes (`EMERALD_HUD`, `CYAN_PULSE`, `AMBER_SPORT`, `COBALT_EV`, `VIOLET_TURBO`, `CRIMSON_GT`, `MATERIAL_YOU`) synced across devices.
   - Includes an Indian Vehicle Catalog (`IndianVehicleCatalog`) covering 2-wheelers, e-rickshaws, hatchbacks, sedans, SUVs, and EVs.

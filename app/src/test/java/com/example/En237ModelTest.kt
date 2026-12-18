@@ -483,5 +483,86 @@ class En237ModelTest {
         assertEquals("Pad 43.2% · Tire 37.5% · 4-streak", com.example.widget.EcoTreadWidgetProvider.formatWearLine(widgetSnap))
         assertTrue(com.example.widget.EcoTreadWidgetProvider.formatSavingsLine(widgetSnap).contains("Rs 65"))
     }
+
+    @Test
+    fun `route safety analyzer classifies bumpers potholes sharp turns and traffic bottlenecks`() {
+        val samplePayload = JaipurDemoPreset.create()
+        val tickets = listOf(
+            com.example.data.model.MunicipalRiskTicket(
+                hotspotId = "HS-1",
+                lat = 26.8549,
+                lng = 75.7945,
+                locationLabel = "Durgapura Flyover, Tonk Road",
+                riskPriority = "CRITICAL (P1)",
+                detectedDefectType = "Deep Pothole Crater",
+                estimatedPm10SpikeMg = 16.5,
+                recommendedAuthorityAction = "Immediate patching"
+            ),
+            com.example.data.model.MunicipalRiskTicket(
+                hotspotId = "HS-2",
+                lat = 26.8821,
+                lng = 75.8140,
+                locationLabel = "Gandhi Nagar Mod Signal",
+                riskPriority = "HIGH (P2)",
+                detectedDefectType = "Severe Stop-Start Traffic Braking Zone",
+                estimatedPm10SpikeMg = 11.2,
+                recommendedAuthorityAction = "Optimize signal phase green wave"
+            )
+        )
+        val assessment = com.example.data.model.RouteSafetyAnalyzer.assessRoute(
+            events = samplePayload.telemetryEvents,
+            hazards = tickets,
+            roadQualityIndex = 58
+        )
+        assertTrue(assessment.safetyScore < 50)
+        assertTrue(
+            assessment.tier == com.example.data.model.RouteSafetyTier.HAZARDOUS ||
+                assessment.tier == com.example.data.model.RouteSafetyTier.DANGEROUS
+        )
+        assertTrue(assessment.potholeCount >= 1)
+        assertTrue(assessment.sharpTurnCount >= 1)
+        assertTrue(assessment.trafficOptimizationCount >= 1)
+        assertTrue(assessment.optimizationSpots.isNotEmpty())
+        assertTrue(assessment.repairSummaryForAuthorities.contains("optimization", ignoreCase = true))
+    }
+
+    @Test
+    fun `crash guard detector filters minor jolts and formats sos location message on severe impact`() {
+        val minorPothole = com.example.data.model.CrashGuardDetector.evaluateImpact(
+            isArmed = true,
+            xMs2 = 1.2,
+            yMs2 = -3.8,
+            zMs2 = 6.2,
+            speedKmh = 42.0,
+            hasGpsFix = true
+        )
+        assertEquals(null, minorPothole)
+
+        val severeCrash = com.example.data.model.CrashGuardDetector.evaluateImpact(
+            isArmed = true,
+            xMs2 = 8.0,
+            yMs2 = -15.5,
+            zMs2 = 12.8,
+            speedKmh = 54.0,
+            hasGpsFix = true
+        )
+        assertTrue(severeCrash != null && severeCrash >= 19.5)
+
+        val alert = com.example.data.model.AccidentImpactAlert(
+            alertId = "sos_test",
+            impactMagnitudeMs2 = severeCrash!!,
+            impactGForce = severeCrash / 9.81,
+            lat = 26.91240,
+            lng = 75.78730,
+            speedKmh = 54.0,
+            vehicleLabel = "Tata Nexon EV",
+            timestampMs = 123456L,
+            isSimulatedTest = false
+        )
+        val sosText = com.example.ui.safety.SosEmergencyDispatcher.buildSosMessage(alert, "Altaf")
+        assertTrue(sosText.contains("maps.google.com/?q=26.91240,75.78730"))
+        assertTrue(sosText.contains("Tata Nexon EV"))
+        assertTrue(sosText.contains("Altaf"))
+    }
 }
 

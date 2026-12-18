@@ -51,7 +51,9 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -72,10 +74,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -108,6 +112,8 @@ import com.example.data.model.DriverHazardAdvisory
 import com.example.data.model.EcoGamificationSummary
 import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.PowertrainType
+import com.example.data.model.RouteSafetyAssessment
+import com.example.data.model.RouteSafetyTier
 import com.example.data.model.VehicleProfile
 import com.example.data.sensor.LiveTelemetryState
 import com.example.security.getDebugAppCheckSecret
@@ -129,7 +135,14 @@ fun DriveHudScreen(
     vehicleProfile: VehicleProfile,
     cumulativeWear: CumulativeWearSummary = CumulativeWearSummary(),
     ecoSummary: EcoGamificationSummary = EcoGamificationSummary(),
+    routeSafety: RouteSafetyAssessment? = null,
     approachingAdvisory: DriverHazardAdvisory? = null,
+    crashGuardEnabled: Boolean = true,
+    emergencyContactName: String = "",
+    emergencyContactPhone: String = "",
+    onToggleCrashGuard: (Boolean) -> Unit = {},
+    onSaveEmergencyContact: (String, String) -> Unit = { _, _ -> },
+    onTriggerSos: (Boolean) -> Unit = {},
     analysisState: AnalysisUiState,
     serverSyncState: ServerSyncState = ServerSyncState.Syncing,
     onRetryCloudSync: () -> Unit = {},
@@ -1113,6 +1126,208 @@ fun DriveHudScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5c. Route Safety Rating & Accident Crash Guard SOS Card
+            item {
+                var showSosConfig by remember { mutableStateOf(false) }
+                var draftName by remember(emergencyContactName) { mutableStateOf(emergencyContactName) }
+                var draftPhone by remember(emergencyContactPhone) { mutableStateOf(emergencyContactPhone) }
+                val safety = routeSafety
+                val isRiskyRoute = safety?.tier == RouteSafetyTier.DANGEROUS || safety?.tier == RouteSafetyTier.HAZARDOUS
+
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isRiskyRoute) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        }
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isRiskyRoute) MaterialTheme.colorScheme.error.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .animateContentSize()
+                        .testTag("route_safety_crash_guard_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.HealthAndSafety,
+                                    contentDescription = null,
+                                    tint = if (isRiskyRoute) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = safety?.let { "${it.tier.label} (${it.safetyScore}/100)" } ?: "Route Safety Monitor",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = safety?.tier?.driverAdvice ?: "Analyzes potholes, bumpers, turns & traffic.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        if (safety != null) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Text(
+                                        text = "${safety.potholeCount} Potholes · ${safety.bumperCount} Bumpers",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Text(
+                                        text = "${safety.sharpTurnCount} Sharp Turns",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Text(
+                                        text = "${safety.trafficOptimizationCount} Traffic Opt. Spots",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Accident Crash Guard & SOS",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (crashGuardEnabled) {
+                                        if (emergencyContactPhone.isNotBlank()) {
+                                            "Armed · SOS Contact: ${emergencyContactName.ifBlank { emergencyContactPhone }}"
+                                        } else {
+                                            "Armed (auto-SOS on severe G-shock · helpline 112)"
+                                        }
+                                    } else {
+                                        "Crash Guard paused · Manual SOS still active"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (crashGuardEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = crashGuardEnabled,
+                                onCheckedChange = onToggleCrashGuard
+                            )
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onTriggerSos(false) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .testTag("manual_sos_button")
+                            ) {
+                                Icon(Icons.Filled.LocalHospital, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("SOS Help", maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = { onTriggerSos(true) },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .testTag("test_crash_sos_button")
+                            ) {
+                                Text("Test Impact", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { showSosConfig = !showSosConfig },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text(if (showSosConfig) "Hide Contact" else "SOS Contact", maxLines = 1)
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showSosConfig) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = draftName,
+                                    onValueChange = { draftName = it },
+                                    label = { Text("Emergency Contact Name") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = draftPhone,
+                                    onValueChange = { draftPhone = it },
+                                    label = { Text("Phone Number (e.g. +919876543210)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = {
+                                        onSaveEmergencyContact(draftName, draftPhone)
+                                        showSosConfig = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Save Emergency Contact")
                                 }
                             }
                         }

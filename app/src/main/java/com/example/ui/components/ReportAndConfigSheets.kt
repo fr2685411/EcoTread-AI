@@ -47,6 +47,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.MunicipalRiskTicket
+import com.example.data.model.RouteSafetyAnalyzer
+import com.example.data.model.RouteSafetyTier
 import com.example.navigation.AppLinks
 import com.example.ui.ReportModalData
 import com.example.ui.share.EcoShareCardRenderer
@@ -176,6 +178,100 @@ fun TripReportModalSheet(
                 report = report,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // 1c. Route Safety, Bumpers/Potholes/Turns & Traffic Optimization Analysis
+            val routeSafety = androidx.compose.runtime.remember(data.events, report) {
+                RouteSafetyAnalyzer.assessRoute(
+                    events = data.events,
+                    hazards = report.municipalAuthorityRiskMatrix,
+                    roadQualityIndex = report.tripSummary.roadQualityIndex
+                )
+            }
+            val isDangerousRoute = routeSafety.tier == RouteSafetyTier.DANGEROUS || routeSafety.tier == RouteSafetyTier.HAZARDOUS
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isDangerousRoute) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    }
+                ),
+                border = BorderStroke(
+                    1.dp,
+                    if (isDangerousRoute) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Route Safety & Traffic Audit",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            color = if (isDangerousRoute) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = "${routeSafety.tier.label} · ${routeSafety.safetyScore}/100",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isDangerousRoute) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = routeSafety.tier.driverAdvice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Text(
+                        text = "Detected: ${routeSafety.potholeCount} Pothole(s) · ${routeSafety.bumperCount} Bumper(s) · ${routeSafety.sharpTurnCount} Sharp Turn(s) · ${routeSafety.trafficOptimizationCount} Traffic Opt. Spot(s)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Text(
+                        text = "Authority Brief: ${routeSafety.repairSummaryForAuthorities}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    routeSafety.optimizationSpots.take(3).forEach { spot ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "${spot.spotId} (${spot.agency}) · ${spot.locationLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                                Text(
+                                    text = spot.recommendedTrafficFix,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // 2. Interactive Non-Exhaust Particulate Donut & Breakdown
             Card(

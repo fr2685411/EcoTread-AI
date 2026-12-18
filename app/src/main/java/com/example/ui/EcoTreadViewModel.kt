@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.En237AiEngine
 import com.example.data.firebase.TripRepository
+import com.example.data.model.AccidentImpactAlert
 import com.example.data.model.AppAssistantContext
 import com.example.data.model.AssistantActionId
 import com.example.data.model.AssistantMessage
@@ -22,6 +23,8 @@ import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.PowertrainType
 import com.example.data.model.QuickHazardPreset
+import com.example.data.model.RouteSafetyAnalyzer
+import com.example.data.model.RouteSafetyAssessment
 import com.example.data.model.TelemetryEvent
 import com.example.data.model.TripRecord
 import com.example.data.model.TripTelemetryPayload
@@ -127,6 +130,10 @@ class EcoTreadViewModel(
     private var currentAccentTheme: HudAccentTheme = initialAccentTheme
     private var hasAppliedRemoteProfile = false
     private var lastHasLocationPermission = false
+    private var crashGuardEnabled = true
+
+    private val _activeAccidentAlert = MutableStateFlow<AccidentImpactAlert?>(null)
+    val activeAccidentAlert: StateFlow<AccidentImpactAlert?> = _activeAccidentAlert.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val tripsState: StateFlow<CloudFeedState<List<TripRecord>>> =
@@ -332,6 +339,24 @@ class EcoTreadViewModel(
             initialValue = null
         )
 
+    val liveRouteSafetyState: StateFlow<RouteSafetyAssessment> =
+        combine(hazardsState, webRoadOverlay) { hazardsFeed, overlay ->
+            val hazards = (hazardsFeed as? CloudFeedState.Success)?.data.orEmpty()
+            RouteSafetyAnalyzer.assessLiveCorridor(
+                hazards = hazards,
+                sharpTurns = overlay.sharpTurns,
+                roadSegments = overlay.segments
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = RouteSafetyAnalyzer.assessLiveCorridor(
+                hazards = emptyList(),
+                sharpTurns = IndianRoadConditionsCatalog.sharpTurns,
+                roadSegments = IndianRoadConditionsCatalog.segments
+            )
+        )
+
     init {
         if (!isGuestMode) {
             observeAndBootstrapCloudProfile()
@@ -340,6 +365,52 @@ class EcoTreadViewModel(
         observeDriveForegroundSync()
         observeDriveServiceCommands()
         observeWidgetSnapshotSync()
+        observeCrashImpactEvents()
+    }
+
+    private fun observeCrashImpactEvents() {
+        viewModelScope.launch {
+            liveTelemetry.collect { telemetry ->
+                val magnitude = telemetry.latestImpactMagnitudeMs2 ?: return@collect
+                telemetryCollector.clearLatestImpact()
+                if (!crashGuardEnabled) return@collect
+                _activeAccidentAlert.value = AccidentImpactAlert(
+                    alertId = "sos_${telemetry.latestImpactTimestampMs}",
+                    impactMagnitudeMs2 = magnitude,
+                    impactGForce = magnitude / 9.81,
+                    lat = telemetry.currentLat,
+                    lng = telemetry.currentLng,
+                    speedKmh = telemetry.speedKmh,
+                    vehicleLabel = _vehicleProfile.value.vehicleClass,
+                    timestampMs = telemetry.latestImpactTimestampMs,
+                    isSimulatedTest = false
+                )
+            }
+        }
+    }
+
+    fun updateCrashGuardEnabled(enabled: Boolean) {
+        crashGuardEnabled = enabled
+    }
+
+    fun triggerManualSos(simulated: Boolean = false) {
+        val telemetry = liveTelemetry.value
+        val magnitude = if (simulated) 24.5 else 0.0
+        _activeAccidentAlert.value = AccidentImpactAlert(
+            alertId = "sos_${System.currentTimeMillis()}",
+            impactMagnitudeMs2 = magnitude,
+            impactGForce = if (simulated) 2.5 else 0.0,
+            lat = telemetry.currentLat,
+            lng = telemetry.currentLng,
+            speedKmh = telemetry.speedKmh,
+            vehicleLabel = _vehicleProfile.value.vehicleClass,
+            timestampMs = System.currentTimeMillis(),
+            isSimulatedTest = simulated
+        )
+    }
+
+    fun dismissAccidentAlert() {
+        _activeAccidentAlert.value = null
     }
 
     private fun observeWidgetSnapshotSync() {

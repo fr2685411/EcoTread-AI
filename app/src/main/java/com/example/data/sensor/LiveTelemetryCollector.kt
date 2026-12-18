@@ -8,6 +8,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
 import android.os.Looper
+import com.example.data.model.CrashGuardDetector
 import com.example.data.model.TelemetryEvent
 import com.example.data.model.TripTelemetryPayload
 import com.example.data.model.VehicleProfile
@@ -57,7 +58,9 @@ data class LiveTelemetryState(
     val waveformHistory: List<TelemetrySamplePoint> = emptyList(),
     val sensorSourceLabel: String = "Standby",
     val peakShockZMs2: Double = 0.0,
-    val peakBrakingYMs2: Double = 0.0
+    val peakBrakingYMs2: Double = 0.0,
+    val latestImpactMagnitudeMs2: Double? = null,
+    val latestImpactTimestampMs: Long = 0L
 )
 
 class LiveTelemetryCollector(context: Context) {
@@ -80,6 +83,7 @@ class LiveTelemetryCollector(context: Context) {
     private var lastEventCaptureMs = 0L
     private var lastWaveSampleMs = 0L
     private var lastNoiseCountMs = 0L
+    private var lastCrashTriggerMs = 0L
     private var previousSpeedKmh = 0.0
     private var lastLocation: Location? = null
     private var eventCounter = 0
@@ -238,7 +242,28 @@ class LiveTelemetryCollector(context: Context) {
                     capturedEvents = updatedEvents,
                     waveformHistory = updatedWave,
                     peakShockZMs2 = max(current.peakShockZMs2, abs(z)),
-                    peakBrakingYMs2 = if (y < current.peakBrakingYMs2) y else current.peakBrakingYMs2
+                    peakBrakingYMs2 = if (y < current.peakBrakingYMs2) y else current.peakBrakingYMs2,
+                    latestImpactMagnitudeMs2 = run {
+                        val impact = if (current.isRecording && !current.isPaused && (nowMs - lastCrashTriggerMs >= 12_000L)) {
+                            CrashGuardDetector.evaluateImpact(
+                                isArmed = true,
+                                xMs2 = x,
+                                yMs2 = y,
+                                zMs2 = z,
+                                speedKmh = nextSpeed,
+                                hasGpsFix = current.hasGpsFix
+                            )
+                        } else {
+                            null
+                        }
+                        if (impact != null) {
+                            lastCrashTriggerMs = nowMs
+                            impact
+                        } else {
+                            current.latestImpactMagnitudeMs2
+                        }
+                    },
+                    latestImpactTimestampMs = if (lastCrashTriggerMs == nowMs) nowMs else current.latestImpactTimestampMs
                 )
             }
         }
@@ -497,6 +522,10 @@ class LiveTelemetryCollector(context: Context) {
             powerLabel = profile.powerLabel,
             torqueNm = profile.torqueNm
         )
+    }
+
+    fun clearLatestImpact() {
+        _state.update { it.copy(latestImpactMagnitudeMs2 = null) }
     }
 
     fun stopListeners() {

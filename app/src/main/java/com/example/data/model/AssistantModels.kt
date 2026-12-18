@@ -185,6 +185,16 @@ fun buildLocalAssistantGuidance(
                 actions += AssistantActionId.OPEN_GARAGE
             }
 
+            "safe" in q || "danger" in q || "crash" in q || "accident" in q || "sos" in q || "bumper" in q || "optim" in q -> {
+                append(
+                    "EcoTread AI evaluates full Route Safety (Safe / Caution / Hazardous / Dangerous), classifying Potholes, Speed Bumpers, Sharp Turns, and Traffic Optimization bottlenecks in Drive HUD, Live Map, Trip Reports, and Risk Matrix. " +
+                        "Crash Guard monitors extreme 3-axis impacts (~2G+) while recording and opens a 15-second cancelable SOS countdown to call 112 or your saved emergency contact with exact GPS coordinates."
+                )
+                actions += AssistantActionId.OPEN_DRIVE_HUD
+                actions += AssistantActionId.OPEN_LIVE_MAP
+                actions += AssistantActionId.OPEN_MATRIX
+            }
+
             "theme" in q || "sync" in q || "cloud" in q || "account" in q || "guest" in q || "sign" in q -> {
                 append(
                     "You're in ${if (ctx.isGuestMode) "Guest Local-Only mode" else "Cloud Synced mode"} with ${ctx.loggedTripsCount} trip(s). " +

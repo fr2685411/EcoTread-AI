@@ -63,7 +63,10 @@ data class AppPreferencesState(
     val savedAccounts: List<SavedAccountEntry> = emptyList(),
     val isGuestMode: Boolean = false,
     val guestDisplayName: String = "Guest Driver",
-    val voiceCoachEnabled: Boolean = false
+    val voiceCoachEnabled: Boolean = false,
+    val crashGuardEnabled: Boolean = true,
+    val emergencyContactName: String = "",
+    val emergencyContactPhone: String = ""
 )
 
 class AppPreferencesStore(private val context: Context) {
@@ -80,6 +83,9 @@ class AppPreferencesStore(private val context: Context) {
         val GUEST_TRIPS_JSON = stringPreferencesKey("guest_trips_json")
         val GUEST_HAZARDS_JSON = stringPreferencesKey("guest_hazards_json")
         val VOICE_COACH_ENABLED = booleanPreferencesKey("voice_coach_enabled")
+        val CRASH_GUARD_ENABLED = booleanPreferencesKey("crash_guard_enabled")
+        val EMERGENCY_CONTACT_NAME = stringPreferencesKey("emergency_contact_name")
+        val EMERGENCY_CONTACT_PHONE = stringPreferencesKey("emergency_contact_phone")
     }
 
     val preferencesFlow: Flow<AppPreferencesState> = appContext.ecoTreadDataStore.data.map { prefs ->
@@ -90,7 +96,10 @@ class AppPreferencesStore(private val context: Context) {
             savedAccounts = decodeAccounts(prefs[Keys.SAVED_ACCOUNTS_JSON]),
             isGuestMode = prefs[Keys.IS_GUEST_MODE] ?: false,
             guestDisplayName = prefs[Keys.GUEST_DISPLAY_NAME]?.takeIf { it.isNotBlank() } ?: "Guest Driver",
-            voiceCoachEnabled = prefs[Keys.VOICE_COACH_ENABLED] ?: false
+            voiceCoachEnabled = prefs[Keys.VOICE_COACH_ENABLED] ?: false,
+            crashGuardEnabled = prefs[Keys.CRASH_GUARD_ENABLED] ?: true,
+            emergencyContactName = prefs[Keys.EMERGENCY_CONTACT_NAME].orEmpty(),
+            emergencyContactPhone = prefs[Keys.EMERGENCY_CONTACT_PHONE].orEmpty()
         )
     }
 
@@ -123,6 +132,19 @@ class AppPreferencesStore(private val context: Context) {
     suspend fun setVoiceCoachEnabled(enabled: Boolean) {
         appContext.ecoTreadDataStore.edit { prefs ->
             prefs[Keys.VOICE_COACH_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setCrashGuardEnabled(enabled: Boolean) {
+        appContext.ecoTreadDataStore.edit { prefs ->
+            prefs[Keys.CRASH_GUARD_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setEmergencyContact(name: String, phone: String) {
+        appContext.ecoTreadDataStore.edit { prefs ->
+            prefs[Keys.EMERGENCY_CONTACT_NAME] = name.trim().take(48)
+            prefs[Keys.EMERGENCY_CONTACT_PHONE] = phone.trim().take(24)
         }
     }
 

@@ -145,6 +145,27 @@ fun RiskMatrixScreen(
                                 onSelectFilter = { selectedFilter = it }
                             )
                         }
+                        item {
+                            val trafficOptCount = allHazards.count { h ->
+                                val lower = (h.detectedDefectType + " " + h.recommendedAuthorityAction).lowercase(java.util.Locale.US)
+                                "traffic" in lower || "congestion" in lower || "signal" in lower || "braking" in lower
+                            }
+                            val repairCount = allHazards.size - trafficOptCount
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                shape = MaterialTheme.shapes.medium,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Text(
+                                    text = "Municipal Work Order Mix: $repairCount surface repair(s) (potholes/bumpers) · $trafficOptCount traffic optimization zone(s)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
                     }
 
                     item {

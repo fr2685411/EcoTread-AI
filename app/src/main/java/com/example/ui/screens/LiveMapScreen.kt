@@ -100,6 +100,7 @@ import com.example.data.model.JaipurDemoPreset
 import com.example.data.model.MunicipalHazardRecord
 import com.example.data.model.QuickHazardPreset
 import com.example.data.model.RoadSurfaceCondition
+import com.example.data.model.RouteSafetyAssessment
 import com.example.data.model.TrafficLevel
 import com.example.data.model.VehicleProfile
 import com.example.data.model.WebRoadOverlayState
@@ -148,6 +149,7 @@ fun LiveMapScreen(
     liveTelemetry: LiveTelemetryState,
     hazardsState: CloudFeedState<List<MunicipalHazardRecord>>,
     webRoadOverlay: WebRoadOverlayState,
+    routeSafety: RouteSafetyAssessment? = null,
     vehicleProfile: VehicleProfile,
     analysisState: AnalysisUiState,
     focusedDeepLink: AppDeepLinkTarget?,
@@ -887,6 +889,29 @@ fun LiveMapScreen(
                                         contentColor = MaterialTheme.colorScheme.onErrorContainer
                                     )
                                 }
+                                routeSafety?.let { safety ->
+                                    MapDetailBadge(
+                                        text = "${safety.tier.label} (${safety.safetyScore}/100)",
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    if (safety.trafficOptimizationCount > 0) {
+                                        MapDetailBadge(
+                                            text = "${safety.trafficOptimizationCount} Traffic Opt. Spot(s)",
+                                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                            routeSafety?.optimizationSpots?.firstOrNull()?.let { optSpot ->
+                                Text(
+                                    text = "Traffic Opt. (${optSpot.agency}): ${optSpot.locationLabel} — ${optSpot.recommendedTrafficFix}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             val httpsAppLink = AppLinks.buildAppLinkUrl(
@@ -1098,6 +1123,7 @@ private fun syncOsmMapOverlays(
     liveTelemetry: LiveTelemetryState,
     hazards: List<MunicipalHazardRecord>,
     webRoadOverlay: WebRoadOverlayState,
+    routeSafety: RouteSafetyAssessment? = null,
     vehicleProfile: VehicleProfile,
     focusedDeepLink: AppDeepLinkTarget?,
     demoPreset: com.example.data.model.TripTelemetryPayload,

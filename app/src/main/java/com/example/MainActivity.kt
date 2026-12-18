@@ -117,6 +117,7 @@ import com.example.ui.components.AppOpeningSplash
 import com.example.ui.components.EcoTreadAssistantSheet
 import com.example.ui.components.TripReportModalSheet
 import com.example.ui.components.VehicleGarageSheet
+import com.example.ui.safety.CrashSosAlertDialog
 import com.example.ui.screens.DriveHudScreen
 import com.example.ui.screens.LiveMapScreen
 import com.example.ui.screens.RiskMatrixScreen
@@ -376,6 +377,8 @@ fun MainHudScaffold(
     val customLookupState by viewModel.customLookupState.collectAsStateWithLifecycle()
     val cumulativeWear by viewModel.cumulativeWearState.collectAsStateWithLifecycle()
     val ecoSummary by viewModel.ecoSummaryState.collectAsStateWithLifecycle()
+    val liveRouteSafety by viewModel.liveRouteSafetyState.collectAsStateWithLifecycle()
+    val activeAccidentAlert by viewModel.activeAccidentAlert.collectAsStateWithLifecycle()
     val approachingAdvisory by viewModel.approachingHazardAdvisory.collectAsStateWithLifecycle()
     val analysisState by viewModel.analysisState.collectAsStateWithLifecycle()
     val selectedReport by viewModel.selectedReport.collectAsStateWithLifecycle()
@@ -407,6 +410,7 @@ fun MainHudScaffold(
     var focusedMapTarget by remember { mutableStateOf<AppDeepLinkTarget?>(null) }
     var initialMatrixFilter by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val scaffoldScope = rememberCoroutineScope()
     val voiceContext = LocalContext.current
     val voiceCoach = remember(voiceContext) { VoiceCoachManager(voiceContext) }
     var lastSpokenAlertMs by remember { mutableLongStateOf(0L) }
@@ -436,6 +440,22 @@ fun MainHudScaffold(
                     runCatching { cm?.unregisterNetworkCallback(callback) }
                 }
             }
+        }
+    }
+
+    LaunchedEffect(
+        prefsState.crashGuardEnabled
+    ) {
+        viewModel.updateCrashGuardEnabled(prefsState.crashGuardEnabled)
+    }
+
+    LaunchedEffect(prefsState.voiceCoachEnabled, activeAccidentAlert?.alertId) {
+        val alert = activeAccidentAlert ?: return@LaunchedEffect
+        if (prefsState.voiceCoachEnabled) {
+            voiceCoach.speak(
+                "Severe impact detected! Tap I am OK within fifteen seconds or emergency help will be dispatched.",
+                flushQueue = true
+            )
         }
     }
 
@@ -740,7 +760,23 @@ fun MainHudScaffold(
                                 vehicleProfile = vehicleProfile,
                                 cumulativeWear = cumulativeWear,
                                 ecoSummary = ecoSummary,
+                                routeSafety = liveRouteSafety,
                                 approachingAdvisory = approachingAdvisory,
+                                crashGuardEnabled = prefsState.crashGuardEnabled,
+                                emergencyContactName = prefsState.emergencyContactName,
+                                emergencyContactPhone = prefsState.emergencyContactPhone,
+                                onToggleCrashGuard = { enabled ->
+                                    scaffoldScope.launch { prefsStore.setCrashGuardEnabled(enabled) }
+                                },
+                                onSaveEmergencyContact = { name, phone ->
+                                    scaffoldScope.launch {
+                                        prefsStore.setEmergencyContact(name, phone)
+                                        localSnackbar = if (phone.isBlank()) "Emergency contact cleared (fallback 112)." else "Emergency SOS contact saved."
+                                    }
+                                },
+                                onTriggerSos = { simulated ->
+                                    viewModel.triggerManualSos(simulated = simulated)
+                                },
                                 analysisState = analysisState,
                                 serverSyncState = serverSyncState,
                                 onRetryCloudSync = { viewModel.retryCloudSync() },
@@ -760,6 +796,7 @@ fun MainHudScaffold(
                                 liveTelemetry = liveTelemetry,
                                 hazardsState = hazardsState,
                                 webRoadOverlay = webRoadOverlay,
+                                routeSafety = liveRouteSafety,
                                 vehicleProfile = vehicleProfile,
                                 analysisState = analysisState,
                                 focusedDeepLink = focusedMapTarget,
@@ -924,6 +961,20 @@ fun MainHudScaffold(
             },
             onClearChat = { viewModel.clearAssistantChat() },
             onDismiss = { showAssistantSheet = false }
+        )
+    }
+
+    activeAccidentAlert?.let { alert ->
+        CrashSosAlertDialog(
+            alert = alert,
+            driverName = userDisplayName,
+            emergencyContactName = prefsState.emergencyContactName,
+            emergencyContactPhone = prefsState.emergencyContactPhone,
+            onDismissOk = {
+                viewModel.dismissAccidentAlert()
+                localSnackbar = "Emergency alert cancelled."
+            },
+            onSosDispatchedFeedback = { msg -> localSnackbar = msg }
         )
     }
 }
